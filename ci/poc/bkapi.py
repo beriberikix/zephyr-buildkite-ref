@@ -44,7 +44,7 @@ def api(method: str, path: str, body: dict | None = None):
     org = os.environ["BUILDKITE_ORGANIZATION_SLUG"]
     url = f"https://api.buildkite.com/v2/organizations/{org}/pipelines/{PIPELINE}{path}".rstrip("/")
     req = urllib.request.Request(url, method=method,
-                                 data=json.dumps(body).encode() if body else None)
+                                 data=json.dumps(body).encode() if body is not None else None)
     req.add_header("Authorization", f"Bearer {os.environ['BUILDKITE_API_TOKEN']}")
     req.add_header("Content-Type", "application/json")
     try:
