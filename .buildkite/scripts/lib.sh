@@ -21,6 +21,8 @@ git config --global --add safe.directory '*'
 # (a real kernel filesystem inside the Docker VM, so flock works across containers).
 prepare_workspace() {
   local t0=$SECONDS
+  # GitHub Actions: action-zephyr-setup has already run west init/update.
+  if [[ "${ZCI_WEST_READY:-}" == 1 ]]; then echo "west workspace prepared by the caller"; return; fi
   (
     flock 9
     [[ -d "$WS/.west" ]] || west init -l "$APP_DIR"

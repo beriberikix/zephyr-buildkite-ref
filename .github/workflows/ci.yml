@@ -1,0 +1,195 @@
+# GitHub Actions equivalent of the Buildkite pipeline, for the POC comparison.
+# Same plan (.buildkite/generate.py --format=gha), same scripts, same tiers:
+#   plan -> emulation shards + board builds -> HIL (after emu) -> memory report
+#
+# Differences forced by the platform (see POC-REPORT.md):
+# - Jobs can't be added at runtime: every job is declared and skipped when its
+#   matrix comes back empty.
+# - Hosted runners are fresh VMs: no persistent west workspace. Toolchain, pip
+#   and ccache come from actions/cache via action-zephyr-setup; west modules are
+#   fetched on every job.
+# - HIL in sim mode runs on a hosted runner. Device mode needs a self-hosted
+#   runner labelled [self-hosted, hil, <agent_board>].
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# PRs: a new push supersedes the running build. main/schedules: queue.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Zephyr v4.5 ignores ccache < 4.12 unless this is set (FindTargetTools.cmake);
+  # ubuntu-24.04 ships an older ccache, so without it every build is uncached.
+  CCACHE_IGNOREOPTIONS: "-specs=* --specs=*"
+  ZCI_WEST_READY: "1"
+  SETUP_TOOLCHAINS: "arm-zephyr-eabi:x86_64-zephyr-elf"
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      reason: ${{ steps.plan.outputs.reason }}
+      emu: ${{ steps.plan.outputs.emu }}
+      emu_platforms: ${{ steps.plan.outputs.emu_platforms }}
+      emu_shards: ${{ steps.plan.outputs.emu_shards }}
+      boards: ${{ steps.plan.outputs.boards }}
+      hil: ${{ steps.plan.outputs.hil }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || pip install --break-system-packages 'PyYAML>=6,<7'
+          if [ -n "$BASE" ]; then
+            export PLAN_CHANGED_FILES="$(git diff --name-only "$BASE"...HEAD | paste -sd, -)"
+            # An empty diff is still a PR: treat as docs-only, not as a full run.
+            [ -n "$PLAN_CHANGED_FILES" ] || export PLAN_CHANGED_FILES="README.md"
+          fi
+          python3 .buildkite/generate.py --format=gha | tee -a "$GITHUB_OUTPUT"
+
+  emu:
+    needs: plan
+    if: needs.plan.outputs.emu == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.plan.outputs.emu_shards) }}
+    name: twister emu ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: app
+      - uses: zephyrproject-rtos/action-zephyr-setup@v1.0.16
+        with:
+          app-path: app
+          toolchains: ${{ env.SETUP_TOOLCHAINS }}
+          ccache-cache-key: emu-${{ matrix.shard }}
+      - working-directory: app
+        env:
+          BUILDKITE_PARALLEL_JOB: ${{ matrix.shard - 1 }}
+          BUILDKITE_PARALLEL_JOB_COUNT: ${{ strategy.job-total }}
+        run: .buildkite/scripts/twister-emu.sh ${{ needs.plan.outputs.emu_platforms }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: twister-emu-${{ matrix.shard }}
+          path: app/twister-out/emu-*/twister.xml
+          if-no-files-found: ignore
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.boards != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.boards) }}
+    name: build ${{ matrix.board }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: app
+      - uses: zephyrproject-rtos/action-zephyr-setup@v1.0.16
+        with:
+          app-path: app
+          toolchains: ${{ env.SETUP_TOOLCHAINS }}
+          ccache-cache-key: build-${{ matrix.slug }}
+      - working-directory: app
+        run: .buildkite/scripts/build.sh '${{ matrix.board }}' ${{ matrix.slug }} ${{ matrix.hil && 'hil' || '' }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: build-${{ matrix.slug }}
+          path: |
+            app/build/${{ matrix.slug }}/build.log
+            app/build/${{ matrix.slug }}/zephyr/zephyr.elf
+            app/build/${{ matrix.slug }}/zephyr/zephyr.hex
+            app/build/${{ matrix.slug }}/zephyr/zephyr.bin
+            app/hil-bundle-${{ matrix.slug }}.tar.gz
+          if-no-files-found: ignore
+
+  hil:
+    needs: [plan, emu, build]
+    # Run after emulation passed, or when it was skipped by a board-only plan.
+    if: >-
+      always() && needs.plan.outputs.hil != '[]' &&
+      needs.build.result == 'success' &&
+      (needs.emu.result == 'success' || needs.emu.result == 'skipped')
+    runs-on: ${{ matrix.mode == 'sim' && 'ubuntu-24.04' || fromJSON(format('["self-hosted","hil","{0}"]', matrix.agent_board)) }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.hil) }}
+    name: hil ${{ matrix.board }}
+    # One job per physical board across all runs of this repo. queue: max keeps
+    # up to 100 waiting instead of cancelling all but the newest pending one.
+    concurrency:
+      group: hil-${{ matrix.agent_board }}
+      queue: max
+    continue-on-error: ${{ matrix.flaky }}
+    env:
+      HIL_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: app
+      - uses: zephyrproject-rtos/action-zephyr-setup@v1.0.16
+        with:
+          app-path: app
+          toolchains: ${{ env.SETUP_TOOLCHAINS }}
+          enable-ccache: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: build-${{ matrix.slug }}
+          path: app
+      - working-directory: app
+        run: .buildkite/scripts/hil.sh '${{ matrix.board }}' ${{ matrix.slug }}
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: twister-hil-${{ matrix.slug }}
+          path: |
+            app/twister-hil/${{ matrix.slug }}/twister.xml
+            app/twister-hil/${{ matrix.slug }}/**/handler.log
+          if-no-files-found: ignore
+
+  report:
+    needs: [plan, build]
+    if: always() && needs.plan.outputs.boards != '[]'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: build-*
+          path: logs
+      - env:
+          REASON: ${{ needs.plan.outputs.reason }}
+        run: |
+          {
+            echo "#### Memory usage"
+            echo "_Plan: ${REASON}_"
+            for log in logs/*/build/*/build.log; do
+              [ -f "$log" ] || continue
+              echo "**$(basename "$(dirname "$log")")**"
+              echo '```'
+              awk '/Memory region/{p=1; print; next} p && /%$/{print; next} p{exit}' "$log"
+              echo '```'
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
