@@ -80,3 +80,5 @@ I wrote this without access to a Buildkite org or Zephyr toolchain, so treat the
 - Selection by Kconfig or module changes via `west list` plus `git diff` on `west.yml`, instead of path rules.
 - Autoscaling `build` agents (Elastic CI Stack, or Buildkite hosted agents) while HIL hosts stay on bare metal.
 - An agent reading failed-build logs and annotations through the Buildkite MCP server for an AI-assisted fix loop.
+
+<!-- scenario 1: docs-only change -->
