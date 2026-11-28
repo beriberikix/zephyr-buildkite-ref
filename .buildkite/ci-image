@@ -1,3 +1,4 @@
 # Single source of truth for the CI container image. Lines starting with # are ignored.
-# Pin to the tag that matches the Zephyr revision in west.yml; verify the tag exists.
-ghcr.io/zephyrproject-rtos/ci:v0.27.4
+# Built from ci/image/Dockerfile by ci/image/build.sh. Change the tag whenever the
+# Dockerfile, SDK or Zephyr version changes. For a team, push it and pin by digest.
+zephyr-app-ci:v4.5.0-sdk1.0.1-r1
