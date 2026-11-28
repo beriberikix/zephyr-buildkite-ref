@@ -33,7 +33,7 @@ env:
   # ubuntu-24.04 ships an older ccache, so without it every build is uncached.
   CCACHE_IGNOREOPTIONS: "-specs=* --specs=*"
   ZCI_WEST_READY: "1"
-  SETUP_TOOLCHAINS: "arm-zephyr-eabi:x86_64-zephyr-elf"
+  SETUP_TOOLCHAINS: "arm-zephyr-eabi:x86_64-zephyr-elf:riscv64-zephyr-elf"
 
 jobs:
   plan:
@@ -52,6 +52,11 @@ jobs:
       - id: plan
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+          # Device-mode HIL boards that have a self-hosted runner labelled
+          # [self-hosted, hil, <agent_board>], space-separated (repo variable).
+          # Others are dropped from the plan instead of queueing for a runner
+          # that doesn't exist. Sim-mode HIL always runs on hosted runners.
+          DEVICE_HIL_RUNNERS: ${{ vars.ZCI_DEVICE_HIL_RUNNERS }}
         run: |
           python3 -c 'import yaml' 2>/dev/null || pip install --break-system-packages 'PyYAML>=6,<7'
           if [ -n "$BASE" ]; then
@@ -59,7 +64,16 @@ jobs:
             # An empty diff is still a PR: treat as docs-only, not as a full run.
             [ -n "$PLAN_CHANGED_FILES" ] || export PLAN_CHANGED_FILES="README.md"
           fi
-          python3 .buildkite/generate.py --format=gha | tee -a "$GITHUB_OUTPUT"
+          python3 .buildkite/generate.py --format=gha | python3 -c '
+          import json, os, sys
+          have = set(os.environ.get("DEVICE_HIL_RUNNERS", "").split())
+          for line in sys.stdin:
+              k, _, v = line.rstrip("\n").partition("=")
+              if k == "hil":
+                  v = json.dumps([h for h in json.loads(v)
+                                  if h["mode"] == "sim" or h["agent_board"] in have])
+              print(f"{k}={v}")
+          ' | tee -a "$GITHUB_OUTPUT"
 
   emu:
     needs: plan
