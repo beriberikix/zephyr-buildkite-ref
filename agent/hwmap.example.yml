@@ -7,3 +7,15 @@
   product: J-Link
   runner: jlink
   serial: /dev/hil/nrf52840dk/serial
+
+# A board reached through agent/hil-serial-bridge (RFC2217) instead of a device
+# passed into the container: Espressif boards on a Docker Desktop host. `id` is
+# handed to the esp32 runner as --esp-device; flash_before keeps flashing and the
+# console from needing the bridge's single connection at the same time.
+- connected: true
+  id: "rfc2217://host.docker.internal:2217?ign_set_control"
+  platform: esp32c6_devkitc/esp32c6/hpcore
+  product: CP2102N USB to UART Bridge Controller
+  runner: esp32
+  serial_pty: "python3 /workdir/app/.buildkite/scripts/hil/rfc2217-console.py rfc2217://host.docker.internal:2217?ign_set_control"
+  flash_before: true

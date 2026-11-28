@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Host-side serial bridge for an Espressif HIL board whose USB-UART cannot be
+# passed into the CI container (Docker Desktop on macOS, or any host where you
+# don't want USB in containers). Runs esptool's RFC2217 server on the host; the
+# container flashes with `esptool --port rfc2217://...` and reads the console
+# through .buildkite/scripts/hil/rfc2217-console.py. The server performs the
+# DTR/RTS reset sequences locally, so no modem-line timing crosses the network.
+#
+#   agent/hil-serial-bridge <serial-port> [tcp-port]      (foreground)
+#   e.g. agent/hil-serial-bridge /dev/cu.usbserial-20240 2217
+#
+# esp_rfc2217_server binds all interfaces and has no authentication. This wrapper
+# binds 127.0.0.1 only; Docker Desktop's host.docker.internal arrives on loopback.
+# On a Linux HIL host prefer passing the device to the container instead.
+set -euo pipefail
+ZCI_HOME="${ZCI_HOME:-$HOME/.zephyr-ci}"
+PY="${ZCI_PYTHON:-$ZCI_HOME/venv/bin/python3}"
+PORT_DEV="${1:?usage: hil-serial-bridge <serial-port> [tcp-port]}"
+TCP="${2:-2217}"
+
+"$PY" -c 'import esp_rfc2217_server' 2>/dev/null || {
+  echo "esptool missing in $PY: $PY -m pip install 'esptool>=5,<6'" >&2; exit 1; }
+
+exec "$PY" - "$PORT_DEV" "$TCP" "${@:3}" <<'EOF'
+import socket, sys
+_bind = socket.socket.bind
+def bind_loopback(self, addr):
+    if isinstance(addr, tuple) and addr[0] in ("", "0.0.0.0"):
+        addr = ("127.0.0.1",) + tuple(addr[1:])
+    return _bind(self, addr)
+socket.socket.bind = bind_loopback
+# The server resolves gethostname() only for a banner, before its accept loop.
+# On macOS that lookup can block for many seconds while clients time out in the
+# listen backlog, so answer it locally.
+socket.gethostname = lambda: "localhost"
+from esp_rfc2217_server import main
+main(["-p", sys.argv[2], *sys.argv[3:], sys.argv[1]])
+EOF
