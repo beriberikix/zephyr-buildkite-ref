@@ -1,0 +1,3 @@
+# Single source of truth for the CI container image. Lines starting with # are ignored.
+# Pin to the tag that matches the Zephyr revision in west.yml; verify the tag exists.
+ghcr.io/zephyrproject-rtos/ci:v0.27.4

@@ -1,0 +1,11 @@
+tests:
+  app.hil.console:
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "HIL READY"
+    platform_allow:
+      - nrf52840dk/nrf52840
+      - frdm_k64f
+    tags: hil

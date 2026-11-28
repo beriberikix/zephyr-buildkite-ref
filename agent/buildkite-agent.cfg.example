@@ -1,0 +1,22 @@
+# HIL agent: one agent per physical board, one job at a time.
+# The agent token comes from the environment or secret store, not this file.
+# Option names and syntax for allowed-* come from newer agent releases: check the
+# agent configuration docs for the version you run.
+
+name="hil-%hostname-nrf52840dk"
+tags="queue=hil,board=nrf52840dk"
+spawn=1
+
+build-path="/var/lib/buildkite-agent/builds"
+hooks-path="/etc/buildkite-agent/hooks"
+git-mirrors-path="/var/lib/buildkite-agent/git-mirrors"
+
+# This host sits next to real hardware: ignore hooks shipped in the repo and only
+# run jobs from repositories and plugins you chose.
+no-local-hooks=true
+allowed-repositories="^git@github\.com:your-org/your-zephyr-app\.git$"
+allowed-plugins="docker#,test-collector#"
+
+# Build agents (queue=build) use the same file with:
+#   tags="queue=build"
+#   spawn=4          # several jobs in parallel; scale this host or autoscale the fleet

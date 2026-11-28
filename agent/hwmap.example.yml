@@ -1,0 +1,9 @@
+# Install as /etc/zephyr-hil/hwmap.yml on the HIL host (it is per-machine, not in the repo).
+# Generate a starting point with the hardware attached:
+#   west twister --generate-hardware-map hwmap.yml
+- connected: true
+  id: "000683123456"
+  platform: nrf52840dk/nrf52840
+  product: J-Link
+  runner: jlink
+  serial: /dev/hil/nrf52840dk/serial

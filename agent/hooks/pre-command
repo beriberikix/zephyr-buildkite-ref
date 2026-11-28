@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Every HIL job starts from a known hardware state.
+set -euo pipefail
+
+if [[ "${BUILDKITE_AGENT_META_DATA_QUEUE:-}" == "hil" ]]; then
+  board="${BUILDKITE_AGENT_META_DATA_BOARD:?hil agent must be tagged board=...}"
+  echo "--- power-cycling ${board}"
+  /etc/zephyr-hil/power-cycle.sh "$board"
+fi

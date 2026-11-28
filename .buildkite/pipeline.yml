@@ -1,0 +1,9 @@
+# Bootstrap pipeline: the only static YAML in the repo.
+# Everything else is generated at runtime by generate.py and uploaded.
+steps:
+  - label: ":pipeline: plan"
+    key: plan
+    command: .buildkite/scripts/plan.sh
+    agents:
+      queue: build
+    timeout_in_minutes: 5

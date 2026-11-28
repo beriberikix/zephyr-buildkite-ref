@@ -1,0 +1,5 @@
+# /etc/udev/rules.d/99-hil.rules
+# Stable per-board names so jobs never depend on /dev/ttyACM numbering.
+# Find the serial with: udevadm info -a -n /dev/ttyACM0 | grep serial
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1366", ATTRS{serial}=="000683123456", SYMLINK+="hil/nrf52840dk/serial"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="0d28", ATTRS{serial}=="0240000012345678", SYMLINK+="hil/frdm_k64f/serial"

@@ -1,0 +1,19 @@
+manifest:
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      # Pin to a release or LTS tag for reproducible CI. `main` is for illustration only.
+      revision: main
+      import:
+        # Fetch only the modules your boards need; this is the biggest `west update` saving.
+        name-allowlist:
+          - cmsis
+          - cmsis_6
+          - hal_nordic
+          - hal_nxp
+          - picolibc
+  self:
+    path: app

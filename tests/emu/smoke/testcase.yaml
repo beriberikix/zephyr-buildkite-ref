@@ -1,0 +1,6 @@
+tests:
+  app.smoke:
+    platform_allow:
+      - native_sim
+      - qemu_x86
+    tags: smoke

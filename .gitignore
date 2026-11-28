@@ -1,0 +1,9 @@
+# local build/test outputs
+build/
+twister-out/
+twister-hil/
+hil-bundle-*.tar.gz
+pipeline.generated.json
+ann/
+.venv/
+__pycache__/

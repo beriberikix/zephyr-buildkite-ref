@@ -1,0 +1,30 @@
+# Source of truth for what CI knows about boards.
+# Add a board here, never in pipeline YAML.
+
+hil_on_pr: true          # false = HIL only on the default branch and nightly schedules
+
+emulation:
+  platforms: [native_sim, qemu_x86]
+  shards: 3              # twister --subset N/3, one Buildkite parallel job each
+
+# Changes that cannot affect firmware or tests. Skipped entirely.
+ignore_paths:
+  - "*.md"
+  - "docs/*"
+  - ".github/*"
+  - "LICENSE"
+
+# A changed file that matches no board's `paths` is treated as a global change
+# and everything runs. That is the safe default.
+boards:
+  nrf52840dk/nrf52840:
+    paths: ["boards/nrf52840dk_nrf52840*"]
+    hil: {agent_board: nrf52840dk}
+
+  frdm_k64f:
+    paths: ["boards/frdm_k64f*"]
+    hil: {agent_board: frdm_k64f, flaky: true}   # flaky => soft_fail until it stabilizes
+
+  nrf54l15dk/nrf54l15/cpuapp:
+    paths: ["boards/nrf54l15dk_nrf54l15_cpuapp*"]
+    # no `hil:` key => build-only until a rig exists

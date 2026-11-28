@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Agent-side hook (hooks-path). Runs at the start of every job on this agent.
+set -euo pipefail
+
+# Lets the in-container scripts hand file ownership back to the agent user.
+export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
+
+if [[ "${BUILDKITE_AGENT_META_DATA_QUEUE:-}" == "hil" ]]; then
+  export HWMAP=/etc/zephyr-hil/hwmap.yml
+fi
+
+# Test Engine suite tokens etc. Root-owned, mode 0600, kept off the repo.
+for f in /etc/buildkite-agent/secrets.d/*.env; do
+  if [[ -r "$f" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "$f"
+    set +a
+  fi
+done

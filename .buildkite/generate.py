@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Generate the Buildkite pipeline for this Zephyr app (JSON on stdout).
+
+    python3 .buildkite/generate.py | jq .          # inspect locally
+    PLAN_CHANGED_FILES="boards/frdm_k64f.overlay" python3 .buildkite/generate.py
+
+Tiers:  emulation (twister shards)  ->  per-board build  ->  per-board HIL.
+HIL steps wait for emulation, so scarce hardware only sees code that already passed.
+"""
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+CFG = yaml.safe_load((HERE / "boards.yml").read_text())
+
+# Plugin versions are placeholders: pin each to its current release before use.
+DOCKER_PLUGIN = "docker#v5.13.0"
+COLLECTOR_PLUGIN = "test-collector#v1.11.0"
+
+
+def _image() -> str:
+    if os.environ.get("ZEPHYR_CI_IMAGE"):
+        return os.environ["ZEPHYR_CI_IMAGE"]
+    lines = (HERE / "ci-image").read_text().splitlines()
+    return next(l.strip() for l in lines if l.strip() and not l.startswith("#"))
+
+
+IMAGE = _image()
+ORG = os.environ.get("BUILDKITE_ORGANIZATION_SLUG", "local-org")
+
+# Retry only infrastructure failures (agent lost / stopped), never test failures.
+RETRY = {
+    "automatic": [
+        {"exit_status": -1, "limit": 2},
+        {"signal_reason": "agent_stop", "limit": 2},
+    ]
+}
+
+
+def env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default)
+
+
+def log(msg: str) -> None:
+    print(f"[generate] {msg}", file=sys.stderr)
+
+
+def slug(board: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", board)
+
+
+def matches(path: str, patterns: list[str]) -> bool:
+    return any(fnmatch.fnmatchcase(path, p) for p in patterns)
+
+
+# --------------------------------------------------------------------------- #
+# Change detection and planning
+# --------------------------------------------------------------------------- #
+
+def is_pr() -> bool:
+    return env("BUILDKITE_PULL_REQUEST", "false") != "false"
+
+
+def is_fork_pr() -> bool:
+    pr_repo = env("BUILDKITE_PULL_REQUEST_REPO")
+    return is_pr() and bool(pr_repo) and pr_repo != env("BUILDKITE_REPO")
+
+
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+def changed_files() -> list[str] | None:
+    """Files changed vs the merge base, or None meaning 'run everything'."""
+    override = env("PLAN_CHANGED_FILES")
+    if override:
+        return [f for f in re.split(r"[,\n]", override) if f.strip()]
+
+    if env("BUILDKITE_SOURCE") == "schedule":
+        return None
+
+    base = env("BUILDKITE_PULL_REQUEST_BASE_BRANCH") if is_pr() else ""
+    if not base:
+        default = env("BUILDKITE_PIPELINE_DEFAULT_BRANCH")
+        if not default or env("BUILDKITE_BRANCH") == default:
+            return None  # default branch: always full
+        base = default
+
+    _git("fetch", "--no-tags", "origin", f"+refs/heads/{base}:refs/remotes/origin/{base}")
+    mb = _git("merge-base", "HEAD", f"origin/{base}")
+    if mb.returncode != 0:
+        log("no merge base found, falling back to a full run")
+        return None
+    diff = _git("diff", "--name-only", mb.stdout.strip(), "HEAD")
+    if diff.returncode != 0:
+        return None
+    return [f for f in diff.stdout.splitlines() if f]
+
+
+def plan(changed: list[str] | None) -> tuple[set[str], bool, str]:
+    """Returns (boards to build, run emulation tier?, human-readable reason)."""
+    boards = CFG["boards"]
+    if changed is None:
+        return set(boards), True, "full run (default branch, schedule or no merge base)"
+
+    relevant = [f for f in changed if not matches(f, CFG.get("ignore_paths", []))]
+    if not relevant:
+        return set(), False, "only docs/ignored files changed"
+
+    picked: set[str] = set()
+    for f in relevant:
+        hits = [b for b, spec in boards.items() if matches(f, spec.get("paths", []))]
+        if not hits:
+            return set(boards), True, f"global change ({f})"
+        picked.update(hits)
+    return picked, False, f"board-scoped change: {', '.join(sorted(picked))}"
+
+
+# --------------------------------------------------------------------------- #
+# Step builders
+# --------------------------------------------------------------------------- #
+
+def west_hash() -> str:
+    """Key the persistent west workspace by manifest so PRs that bump Zephyr
+    don't corrupt the cache other jobs are using."""
+    return hashlib.sha256((ROOT / "west.yml").read_bytes()).hexdigest()[:12]
+
+
+def docker_plugin(devices: list[str] | None = None, volumes: list[str] | None = None) -> dict:
+    cfg = {
+        "image": IMAGE,
+        "workdir": "/workdir/app",  # the checkout is mounted here
+        "volumes": [
+            f"/var/cache/zephyr-ws/{west_hash()}:/workdir",  # persistent west workspace
+            "/var/cache/ccache:/root/.cache/ccache",         # persistent ccache
+            *(volumes or []),
+        ],
+        "environment": [
+            "HOST_UID",
+            "HOST_GID",
+            "HWMAP",
+            "BUILDKITE_PARALLEL_JOB",
+            "BUILDKITE_PARALLEL_JOB_COUNT",
+            "CCACHE_DIR=/root/.cache/ccache",
+        ],
+    }
+    if devices:
+        cfg["devices"] = devices
+    return {DOCKER_PLUGIN: cfg}
+
+
+def collector(files: str, token_env: str) -> dict:
+    return {COLLECTOR_PLUGIN: {"files": files, "format": "junit", "api-token-env-name": token_env}}
+
+
+def with_deps(step: dict, *deps) -> dict:
+    flat = [d for group in deps for d in (group if isinstance(group, list) else [group])]
+    if flat:
+        step["depends_on"] = flat
+    return step
+
+
+def emu_step(gate: list[str]) -> dict:
+    e = CFG["emulation"]
+    step = {
+        "label": ":test_tube: twister emu %n",
+        "key": "emu",
+        "command": ".buildkite/scripts/twister-emu.sh " + " ".join(e["platforms"]),
+        "parallelism": e["shards"],
+        "agents": {"queue": "build"},
+        "plugins": [
+            docker_plugin(),
+            collector("twister-out/emu-*/twister.xml", "BK_TEST_ENGINE_TOKEN_EMU"),
+        ],
+        "artifact_paths": ["twister-out/emu-*/twister.json", "twister-out/emu-*/twister.xml"],
+        "timeout_in_minutes": 20,
+        "retry": RETRY,
+    }
+    return with_deps(step, gate)
+
+
+def build_step(board: str, hil: bool, gate: list[str]) -> dict:
+    s = slug(board)
+    artifacts = [
+        f"build/{s}/zephyr/zephyr.elf",
+        f"build/{s}/zephyr/zephyr.hex",
+        f"build/{s}/zephyr/zephyr.bin",
+        f"build/{s}/build.log",
+    ]
+    if hil:
+        artifacts.append(f"hil-bundle-{s}.tar.gz")
+    step = {
+        "label": f":hammer_and_wrench: build {board}",
+        "key": f"build-{s}",
+        "command": f".buildkite/scripts/build.sh '{board}' {s}" + (" hil" if hil else ""),
+        "agents": {"queue": "build"},
+        "plugins": [docker_plugin()],
+        "artifact_paths": artifacts,
+        "timeout_in_minutes": 25,
+        "retry": RETRY,
+    }
+    return with_deps(step, gate)
+
+
+def hil_step(board: str, spec: dict, gate: list[str], after_emu: bool) -> dict:
+    s = slug(board)
+    ab = spec["hil"]["agent_board"]
+    step = {
+        "label": f":electric_plug: hil {board}",
+        "key": f"hil-{s}",
+        "command": f".buildkite/scripts/hil.sh '{board}' {s}",
+        "agents": {"queue": "hil", "board": ab},
+        # One job per physical board, org-wide. The group name is shared across
+        # pipelines on purpose: two pipelines must not drive the same DK at once.
+        "concurrency": 1,
+        "concurrency_group": f"{ORG}/hil-{ab}",
+        "plugins": [
+            docker_plugin(
+                devices=["/dev/bus/usb", f"/dev/hil/{ab}/serial"],
+                volumes=["/etc/zephyr-hil:/etc/zephyr-hil:ro"],
+            ),
+            collector(f"twister-hil/{s}/twister.xml", "BK_TEST_ENGINE_TOKEN_HIL"),
+        ],
+        "artifact_paths": [
+            f"twister-hil/{s}/twister.json",
+            f"twister-hil/{s}/twister.xml",
+            f"twister-hil/{s}/**/handler.log",
+        ],
+        "timeout_in_minutes": 15,
+        "retry": RETRY,
+        "soft_fail": bool(spec["hil"].get("flaky")),
+    }
+    return with_deps(step, f"build-{s}", ["emu"] if after_emu else [], gate)
+
+
+def report_step(build_keys: list[str], gate: list[str], reason: str) -> dict:
+    step = {
+        "label": ":bar_chart: memory report",
+        "key": "report",
+        "command": ".buildkite/scripts/annotate.sh",
+        "agents": {"queue": "build"},
+        "env": {"PLAN_REASON": reason},
+        "depends_on": [{"step": k, "allow_failure": True} for k in build_keys] + gate,
+    }
+    return step
+
+
+# --------------------------------------------------------------------------- #
+
+def main() -> int:
+    changed = changed_files()
+    picked, run_emu, reason = plan(changed)
+    log(f"plan: {reason}")
+    if changed is not None:
+        log(f"changed files: {changed}")
+
+    selected = {b: spec for b, spec in CFG["boards"].items() if b in picked}
+    hil_allowed = (not is_pr()) or CFG.get("hil_on_pr", True)
+
+    steps: list[dict] = []
+    gate: list[str] = []
+
+    # Fork PRs run untrusted code: gate EVERYTHING behind a human, and prefer
+    # ephemeral/hosted agents for them (see README).
+    if is_fork_pr() and (selected or run_emu):
+        steps.append({"block": ":lock: Fork PR: approve to run on our agents", "key": "approve",
+                      "blocked_state": "passed"})
+        gate = ["approve"]
+
+    if run_emu:
+        steps.append(emu_step(gate))
+
+    hil_boards = {b: s for b, s in selected.items() if hil_allowed and s.get("hil")}
+    for board in selected:
+        steps.append(build_step(board, board in hil_boards, gate))
+    for board, spec in hil_boards.items():
+        steps.append(hil_step(board, spec, gate, after_emu=run_emu))
+    if selected:
+        steps.append(report_step([f"build-{slug(b)}" for b in selected], gate, reason))
+
+    if not steps:
+        steps.append({"label": ":zzz: nothing to build", "command": f"echo '{reason}'"})
+
+    json.dump({"steps": steps}, sys.stdout, indent=2)
+    print()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

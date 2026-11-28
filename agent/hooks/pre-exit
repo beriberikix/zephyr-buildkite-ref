@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Runs even when the job failed or was cancelled. Release anything that would
+# wedge the next job: debug servers holding the probe, terminals holding the serial port.
+set -uo pipefail
+
+if [[ "${BUILDKITE_AGENT_META_DATA_QUEUE:-}" == "hil" ]]; then
+  pkill -f JLinkGDBServer || true
+  pkill -f openocd || true
+  pkill -f 'pyocd' || true
+  board="${BUILDKITE_AGENT_META_DATA_BOARD:-}"
+  if [[ -n "$board" && -e "/dev/hil/${board}/serial" ]]; then
+    fuser -k "/dev/hil/${board}/serial" 2>/dev/null || true
+  fi
+fi
+exit 0
