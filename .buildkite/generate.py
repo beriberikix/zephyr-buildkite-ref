@@ -24,9 +24,9 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 CFG = yaml.safe_load((HERE / "boards.yml").read_text())
 
-# Plugin versions are placeholders: pin each to its current release before use.
-DOCKER_PLUGIN = "docker#v5.13.0"
-COLLECTOR_PLUGIN = "test-collector#v1.11.0"
+# Pinned to the latest releases as of 2026-11 (checked with git ls-remote).
+DOCKER_PLUGIN = "docker#v5.14.0"
+COLLECTOR_PLUGIN = "test-collector#v1.12.0"
 
 
 def _image() -> str:
@@ -167,14 +167,16 @@ def collector(files: str, token_env: str) -> dict:
 def with_deps(step: dict, *deps) -> dict:
     flat = [d for group in deps for d in (group if isinstance(group, list) else [group])]
     if flat:
-        step["depends_on"] = flat
+        # Always use the object form so it can be mixed with allow_failure entries;
+        # the docs only show string-only or object-only lists.
+        step["depends_on"] = [d if isinstance(d, dict) else {"step": d} for d in flat]
     return step
 
 
 def emu_step(gate: list[str]) -> dict:
     e = CFG["emulation"]
     step = {
-        "label": ":test_tube: twister emu %n",
+        "label": ":test_tube: twister emu %N/%t",  # %n is 0-based, %N 1-based
         "key": "emu",
         "command": ".buildkite/scripts/twister-emu.sh " + " ".join(e["platforms"]),
         "parallelism": e["shards"],
@@ -251,7 +253,8 @@ def report_step(build_keys: list[str], gate: list[str], reason: str) -> dict:
         "command": ".buildkite/scripts/annotate.sh",
         "agents": {"queue": "build"},
         "env": {"PLAN_REASON": reason},
-        "depends_on": [{"step": k, "allow_failure": True} for k in build_keys] + gate,
+        "depends_on": [{"step": k, "allow_failure": True} for k in build_keys]
+                      + [{"step": g} for g in gate],
     }
     return step
 

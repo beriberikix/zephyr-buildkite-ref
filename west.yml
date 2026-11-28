@@ -5,8 +5,9 @@ manifest:
   projects:
     - name: zephyr
       remote: zephyrproject-rtos
-      # Pin to a release or LTS tag for reproducible CI. `main` is for illustration only.
-      revision: main
+      # Latest release as of 2026-11. Bumping this re-keys the CI west workspace volume.
+      # Keep .buildkite/ci-image (SDK version) in step with it: v4.5.0 needs SDK 1.0.1.
+      revision: v4.5.0
       import:
         # Fetch only the modules your boards need; this is the biggest `west update` saving.
         name-allowlist:

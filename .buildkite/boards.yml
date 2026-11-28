@@ -4,7 +4,7 @@
 hil_on_pr: true          # false = HIL only on the default branch and nightly schedules
 
 emulation:
-  platforms: [native_sim, qemu_x86]
+  platforms: [native_sim/native/64, qemu_x86]   # 64-bit native_sim: builds on amd64 and arm64 hosts
   shards: 3              # twister --subset N/3, one Buildkite parallel job each
 
 # Changes that cannot affect firmware or tests. Skipped entirely.
