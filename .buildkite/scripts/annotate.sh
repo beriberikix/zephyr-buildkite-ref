@@ -14,7 +14,8 @@ md=ann/report.md
     [[ -f "$log" ]] || continue
     echo "**$(basename "$(dirname "$log")")**"
     echo '```'
-    grep -A8 'Memory region' "$log" | head -n 9 || true
+    # The header plus the region rows (each ends in a percentage), nothing after.
+    awk '/Memory region/{p=1; print; next} p && /%$/{print; next} p{exit}' "$log" 
     echo '```'
   done
 } > "$md"

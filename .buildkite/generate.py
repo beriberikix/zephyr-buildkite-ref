@@ -313,7 +313,10 @@ def main() -> int:
         steps.append(report_step([f"build-{slug(b)}" for b in selected], gate, reason))
 
     if not steps:
-        steps.append({"label": ":zzz: nothing to build", "command": f"echo '{reason}'"})
+        # Explicit queue: without one the job goes to the cluster's default queue,
+        # which in a fresh Buildkite cluster is a hosted one.
+        steps.append({"label": ":zzz: nothing to build", "command": f"echo '{reason}'",
+                      "agents": {"queue": "build"}})
 
     json.dump({"steps": steps}, sys.stdout, indent=2)
     print()
