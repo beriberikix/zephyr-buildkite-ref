@@ -12,8 +12,13 @@ prepare_workspace
 cd "$APP_DIR"
 
 mkdir -p "build/${SLUG}"
+# Per-job hit rate: `ccache -s` is cumulative over the shared /ccache volume and
+# concurrent jobs, so log this job's results separately and report those.
+export CCACHE_STATSLOG="$APP_DIR/build/${SLUG}/ccache-stats.log"
+rm -f "$CCACHE_STATSLOG"
 west build -b "$BOARD" -d "build/${SLUG}" . 2>&1 | tee "build/${SLUG}/build.log"
-ccache -s || true
+echo "--- ccache (this job)"
+ccache --show-log-stats || true
 
 if [[ "$HIL" == "hil" ]]; then
   west twister -T tests/hil -p "$BOARD" --build-only \
