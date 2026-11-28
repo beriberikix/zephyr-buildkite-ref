@@ -164,8 +164,16 @@ def docker_plugin(devices: list[str] | None = None, env_extra: list[str] | None 
     return {DOCKER_PLUGIN: cfg}
 
 
-def collector(files: str, token_env: str) -> dict:
-    return {COLLECTOR_PLUGIN: {"files": files, "format": "junit", "api-token-env-name": token_env}}
+def collector(files: str, token_env: str) -> list[dict]:
+    """Test Engine upload, only if the suite token is configured.
+
+    test-collector's pre-exit hook exits 1 when its token variable is unset, which
+    fails an otherwise green job. The plan step runs with the same agent
+    environment hook (secrets.d) as the test jobs, so its env is the right check.
+    """
+    if not os.environ.get(token_env):
+        return []
+    return [{COLLECTOR_PLUGIN: {"files": files, "format": "junit", "api-token-env-name": token_env}}]
 
 
 def with_deps(step: dict, *deps) -> dict:
@@ -187,7 +195,7 @@ def emu_step(gate: list[str]) -> dict:
         "agents": {"queue": "build"},
         "plugins": [
             docker_plugin(),
-            collector("twister-out/emu-*/twister.xml", "BK_TEST_ENGINE_TOKEN_EMU"),
+            *collector("twister-out/emu-*/twister.xml", "BK_TEST_ENGINE_TOKEN_EMU"),
         ],
         "artifact_paths": ["twister-out/emu-*/twister.json", "twister-out/emu-*/twister.xml"],
         "timeout_in_minutes": 20,
@@ -243,7 +251,7 @@ def hil_step(board: str, spec: dict, gate: list[str], after_emu: bool) -> dict:
             # on non-Linux hosts, and this keeps the agent token out of the container.
             {ARTIFACTS_PLUGIN: {"download": f"hil-bundle-{s}.tar.gz", "step": f"build-{s}"}},
             docker_plugin(devices=devices, env_extra=["HIL_MODE", "HWMAP"]),
-            collector(f"twister-hil/{s}/twister.xml", "BK_TEST_ENGINE_TOKEN_HIL"),
+            *collector(f"twister-hil/{s}/twister.xml", "BK_TEST_ENGINE_TOKEN_HIL"),
         ],
         "artifact_paths": [
             f"twister-hil/{s}/twister.json",
