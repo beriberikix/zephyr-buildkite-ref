@@ -233,9 +233,12 @@ def hil_step(board: str, spec: dict, gate: list[str], after_emu: bool) -> dict:
     mode = spec["hil"].get("mode", "device")
     if mode not in ("device", "sim"):
         raise SystemExit(f"{board}: hil.mode must be 'device' or 'sim', not {mode!r}")
-    # Device mode passes the probe and the board's stable serial symlink through.
-    # Docker Desktop (macOS/Windows) cannot do this; device mode needs a Linux host.
-    devices = ["/dev/bus/usb", f"/dev/hil/{ab}/serial"] if mode == "device" else None
+    # Device mode passes the probe and the board's stable serial symlink through
+    # (Linux host with agent/99-hil.rules). A board reached over the network
+    # instead, e.g. through agent/hil-serial-bridge, sets `devices: []`.
+    devices = None
+    if mode == "device":
+        devices = spec["hil"].get("devices", ["/dev/bus/usb", f"/dev/hil/{ab}/serial"])
     step = {
         "label": f":electric_plug: hil {board}",
         "key": f"hil-{s}",

@@ -24,6 +24,9 @@ ignore_paths:
 #                         QEMU. Validates CI plumbing only, never the hardware path.
 #   enabled      false = keep the mapping but schedule no HIL job (no rig online)
 #   flaky        true  = soft_fail until it stabilizes
+#   devices      device mode only: host devices passed into the container.
+#                Default: /dev/bus/usb and /dev/hil/<agent_board>/serial (Linux,
+#                agent/99-hil.rules). [] for a board reached over the network.
 boards:
   nrf52840dk/nrf52840:
     paths: ["boards/nrf52840dk_nrf52840*"]
@@ -36,6 +39,14 @@ boards:
   nrf54l15dk/nrf54l15/cpuapp:
     paths: ["boards/nrf54l15dk_nrf54l15_cpuapp*"]
     # no `hil:` key => build-only until a rig exists
+
+  # Real board on the POC Mac. Docker Desktop can't hand this CP2102N to a
+  # container reliably (USB/IP attaches, but auto-reset into the ROM loader fails),
+  # so the host runs agent/hil-serial-bridge and the hardware map points twister
+  # at rfc2217://host.docker.internal. Flashing and console are real; see README.
+  esp32c6_devkitc/esp32c6/hpcore:
+    paths: ["boards/esp32c6_devkitc*"]
+    hil: {agent_board: esp32c6, mode: device, devices: []}
 
   # Needs no hardware: exercises build -> bundle -> HIL queue -> lock end to end.
   # Fully qualified: in sim mode twister registers the pseudo-device under the -p
