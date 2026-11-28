@@ -4,7 +4,8 @@
 #
 #   base     embeddedcontainers/zephyr base (Debian trixie-slim, west, minimal SDK 1.0.1)
 #            https://github.com/embeddedcontainers/zephyr, pinned by index digest
-#   + SDK    arm-zephyr-eabi (boards), x86_64-zephyr-elf (qemu_x86), host tools (SDK QEMU)
+#   + SDK    arm-zephyr-eabi (boards, qemu_cortex_m3), x86_64-zephyr-elf (qemu_x86),
+#            host tools pruned to the QEMU systems we run (QEMU_KEEP)
 #   + host   gcc/make for native_sim/native/64, ccache 4.14 (upstream binary; see below)
 #   + python Zephyr v4.5.0 build and twister requirements (requirements.txt), pinned
 #            by constraints.txt
@@ -23,7 +24,7 @@ ENV ZEPHYR_SDK_INSTALL_DIR=/opt/toolchains/zephyr-sdk-${ZEPHYR_SDK_VERSION} \
     ZEPHYR_TOOLCHAIN_VARIANT=zephyr
 
 # QEMU system emulators to keep from the SDK host tools (the rest is ~190 MB).
-ARG QEMU_KEEP="qemu-system-i386 qemu-system-x86_64"
+ARG QEMU_KEEP="qemu-system-i386 qemu-system-x86_64 qemu-system-arm"
 
 # Host packages. wget/xz are needed by setup.sh to fetch toolchains and are removed after.
 # Pruning happens in the same layer, otherwise it saves nothing.

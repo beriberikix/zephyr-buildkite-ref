@@ -16,15 +16,30 @@ ignore_paths:
 
 # A changed file that matches no board's `paths` is treated as a global change
 # and everything runs. That is the safe default.
+#
+# hil:
+#   agent_board  value of the HIL agent's `board=` tag; also names the concurrency group
+#   mode         device = flash and test the real board (twister --device-testing)
+#                sim    = same queue, bundle handoff and lock, but the test runs under
+#                         QEMU. Validates CI plumbing only, never the hardware path.
+#   enabled      false = keep the mapping but schedule no HIL job (no rig online)
+#   flaky        true  = soft_fail until it stabilizes
 boards:
   nrf52840dk/nrf52840:
     paths: ["boards/nrf52840dk_nrf52840*"]
-    hil: {agent_board: nrf52840dk}
+    hil: {agent_board: nrf52840dk, mode: device, enabled: false}   # no rig attached in the POC
 
   frdm_k64f:
     paths: ["boards/frdm_k64f*"]
-    hil: {agent_board: frdm_k64f, flaky: true}   # flaky => soft_fail until it stabilizes
+    hil: {agent_board: frdm_k64f, mode: device, enabled: false, flaky: true}
 
   nrf54l15dk/nrf54l15/cpuapp:
     paths: ["boards/nrf54l15dk_nrf54l15_cpuapp*"]
     # no `hil:` key => build-only until a rig exists
+
+  # Needs no hardware: exercises build -> bundle -> HIL queue -> lock end to end.
+  # Fully qualified: in sim mode twister registers the pseudo-device under the -p
+  # value verbatim, and it must equal the instance's platform name.
+  qemu_cortex_m3/ti_lm3s6965:
+    paths: ["boards/qemu_cortex_m3*"]
+    hil: {agent_board: simboard, mode: sim}
