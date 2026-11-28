@@ -5,6 +5,8 @@
                            [--pr N --pr-base main --pr-repo URL]     -> prints build number
     ci/poc/bkapi.py wait N             block until build N finishes, print summary
     ci/poc/bkapi.py show N [--json]    summary (or raw JSON) of build N
+    ci/poc/bkapi.py unblock N          approve every blocked step in build N
+    ci/poc/bkapi.py set-steps FILE     replace the pipeline's UI-defined steps
 
 Reads BUILDKITE_API_TOKEN and BUILDKITE_ORGANIZATION_SLUG from the environment,
 or from $ZCI_TOKEN_FILE (default ~/.config/zephyr-ci/agent.env). Never prints them.
@@ -17,6 +19,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -39,13 +42,16 @@ def _load_env() -> None:
 
 def api(method: str, path: str, body: dict | None = None):
     org = os.environ["BUILDKITE_ORGANIZATION_SLUG"]
-    url = f"https://api.buildkite.com/v2/organizations/{org}/pipelines/{PIPELINE}{path}"
+    url = f"https://api.buildkite.com/v2/organizations/{org}/pipelines/{PIPELINE}{path}".rstrip("/")
     req = urllib.request.Request(url, method=method,
                                  data=json.dumps(body).encode() if body else None)
     req.add_header("Authorization", f"Bearer {os.environ['BUILDKITE_API_TOKEN']}")
     req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return json.load(r)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        raise SystemExit(f"{method} {path}: HTTP {e.code}: {e.read().decode()[:300]}")
 
 
 def ts(s: str | None) -> datetime | None:
@@ -97,6 +103,10 @@ def main() -> int:
     c.add_argument("--pr")
     c.add_argument("--pr-base")
     c.add_argument("--pr-repo")
+    st = sub.add_parser("set-steps")
+    st.add_argument("file")
+    ub = sub.add_parser("unblock")
+    ub.add_argument("number", type=int)
     for name in ("wait", "show"):
         s = sub.add_parser(name)
         s.add_argument("number", type=int)
@@ -112,6 +122,19 @@ def main() -> int:
                 body["pull_request_repository"] = a.pr_repo
         b = api("POST", "/builds", body)
         print(b["number"])
+        return 0
+
+    if a.cmd == "set-steps":
+        p = api("PATCH", "/", {"configuration": Path(a.file).read_text()})
+        print("steps updated:", p.get("web_url"))
+        return 0
+
+    if a.cmd == "unblock":
+        b = api("GET", f"/builds/{a.number}")
+        for j in b["jobs"]:
+            if j.get("type") == "manual" and j.get("state") == "blocked":
+                api("PUT", f"/builds/{a.number}/jobs/{j['id']}/unblock", {})
+                print("unblocked:", j.get("label"))
         return 0
 
     while True:

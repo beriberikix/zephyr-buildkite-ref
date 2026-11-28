@@ -1,0 +1,21 @@
+# The pipeline's steps as configured IN BUILDKITE (Pipeline Settings -> Steps),
+# not read from the repo. Kept here so it is reviewed and versioned; apply with
+#   ci/poc/bkapi.py set-steps .buildkite/bootstrap.yml
+#
+# Why the fork gate lives here and not in generate.py: everything after the
+# upload step comes from the checked-out commit. For a fork PR that is the
+# fork's own .buildkite/, so a gate it generates is one the fork can delete.
+# This step is evaluated by Buildkite before any job reaches our agents.
+steps:
+  - block: ":lock: Fork PR: approve before its code runs on our agents"
+    key: fork-gate
+    if: build.pull_request.repository.fork == true || (build.pull_request.id != null && build.pull_request.repository != pipeline.repository)
+    prompt: "Review the diff, including .buildkite/ and ci/, before approving."
+    # The default (passed) reports the build as green while it waits, i.e. a
+    # green commit status on an unreviewed fork PR. Seen in POC build #9.
+    blocked_state: running
+
+  - label: ":pipeline: upload"
+    command: buildkite-agent pipeline upload
+    agents:
+      queue: build

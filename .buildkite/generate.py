@@ -293,12 +293,13 @@ def main() -> int:
     steps: list[dict] = []
     gate: list[str] = []
 
-    # Fork PRs run untrusted code: gate EVERYTHING behind a human, and prefer
-    # ephemeral/hosted agents for them (see README).
-    if is_fork_pr() and (selected or run_emu):
-        steps.append({"block": ":lock: Fork PR: approve to run on our agents", "key": "approve",
-                      "blocked_state": "passed"})
-        gate = ["approve"]
+    # Fork PRs are gated BEFORE this script runs, by the block step in the
+    # pipeline's Buildkite-side steps (.buildkite/bootstrap.yml). A gate emitted
+    # here would come from the fork's own copy of this file, so it could not be
+    # trusted. Build #8 of the POC showed the fork's plan step ran on our agent
+    # before the old generated gate.
+    if is_fork_pr():
+        log("fork PR: already approved at the bootstrap gate")
 
     if run_emu:
         steps.append(emu_step(gate))
