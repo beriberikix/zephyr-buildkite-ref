@@ -1,4 +1,4 @@
 # Single source of truth for the CI container image. Lines starting with # are ignored.
 # Built from ci/image/Dockerfile by ci/image/build.sh. Change the tag whenever the
 # Dockerfile, SDK or Zephyr version changes. For a team, push it and pin by digest.
-zephyr-app-ci:v4.5.0-sdk1.0.1-r2
+zephyr-app-ci:v4.5.0-sdk1.0.1-r3

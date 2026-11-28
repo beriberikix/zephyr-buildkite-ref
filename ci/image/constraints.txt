@@ -6,12 +6,16 @@ boolean.py==5.0
 canopen==2.4.1
 cbor==1.0.0
 certifi==2026.11.20
+cffi==2.1.1
 charset-normalizer==3.5.3
 click==8.5.1
 colorama==0.4.6
 colorlog==6.12.0
 coverage==7.17.5
+cryptography==50.0.2
 docopt==0.6.2
+esp-pylib==1.2.1
+esptool==5.7.0
 gcovr==8.8
 idna==3.20
 iniconfig==2.3.1
@@ -23,7 +27,9 @@ junitparser==5.0.3
 librt==0.17.0
 license-expression==30.4.4
 lxml==6.2.0
+markdown-it-py==4.3.0
 MarkupSafe==3.0.4
+mdurl==0.1.2
 mypy==2.4.1
 mypy_extensions==1.2.0
 natsort==8.4.0
@@ -33,6 +39,7 @@ patool==4.1.0
 pluggy==1.7.0
 ply==3.11
 psutil==7.2.2
+pycparser==3.12
 pyelftools==0.33
 Pygments==2.21.0
 pykwalify==1.8.0
@@ -45,9 +52,12 @@ python-debian==1.1.1
 python-dotenv==1.2.4
 python-magic==0.4.27
 PyYAML==6.0.3
+reedsolo==1.7.0
 referencing==0.37.0
 requests==2.34.2
 reuse==6.3.0
+rich==15.0.0
+rich-click==1.9.9
 rpds-py==2026.9.1
 ruamel.yaml==0.19.1
 semver==3.2.0
@@ -58,6 +68,7 @@ tomlkit==0.15.3
 tqdm==4.70.1
 typing_extensions==4.16.0
 urllib3==2.8.0
+websockets==17.4
 west==1.5.0
 wheel==0.48.0
 wrapt==1.17.3

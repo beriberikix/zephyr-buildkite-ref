@@ -5,6 +5,7 @@
 #   base     embeddedcontainers/zephyr base (Debian trixie-slim, west, minimal SDK 1.0.1)
 #            https://github.com/embeddedcontainers/zephyr, pinned by index digest
 #   + SDK    arm-zephyr-eabi (boards, qemu_cortex_m3), x86_64-zephyr-elf (qemu_x86),
+#            riscv64-zephyr-elf (esp32c6_devkitc),
 #            host tools pruned to the QEMU systems we run (QEMU_KEEP)
 #   + host   gcc/make for native_sim/native/64, ccache 4.14 (upstream binary; see below)
 #   + python Zephyr v4.5.0 build and twister requirements (requirements.txt), pinned
@@ -19,7 +20,7 @@ ARG BASE_IMAGE=ghcr.io/embeddedcontainers/zephyr:base-1.0.1SDK@sha256:b0d5a4ae09
 FROM ${BASE_IMAGE}
 
 ARG ZEPHYR_SDK_VERSION=1.0.1
-ARG ZEPHYR_SDK_TOOLCHAINS="-t arm-zephyr-eabi -t x86_64-zephyr-elf"
+ARG ZEPHYR_SDK_TOOLCHAINS="-t arm-zephyr-eabi -t x86_64-zephyr-elf -t riscv64-zephyr-elf"
 ENV ZEPHYR_SDK_INSTALL_DIR=/opt/toolchains/zephyr-sdk-${ZEPHYR_SDK_VERSION} \
     ZEPHYR_TOOLCHAIN_VARIANT=zephyr
 
@@ -70,5 +71,5 @@ ENV HOME=/home/ci \
 USER 1000:1000
 WORKDIR /workdir
 
-LABEL org.opencontainers.image.description="Zephyr v4.5.0 / SDK 1.0.1 CI image (arm + x86_64 + native_sim)" \
+LABEL org.opencontainers.image.description="Zephyr v4.5.0 / SDK 1.0.1 CI image (arm + x86_64 + riscv64 + native_sim)" \
       org.opencontainers.image.base.name="ghcr.io/embeddedcontainers/zephyr:base-1.0.1SDK"
