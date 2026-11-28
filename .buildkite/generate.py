@@ -306,6 +306,28 @@ def main() -> int:
 
     hil_boards = {b: s for b, s in selected.items()
                   if hil_allowed and s.get("hil") and s["hil"].get("enabled", True)}
+
+    if "--format=gha" in sys.argv:
+        # Same plan, as GitHub Actions job outputs (one key=value per line) for
+        # dynamic matrices. GHA cannot add jobs at runtime, so ci.yml declares every
+        # job and skips the ones whose matrix comes back empty.
+        e = CFG["emulation"]
+        out = {
+            "reason": reason,
+            "emu": json.dumps(run_emu),
+            "emu_platforms": " ".join(e["platforms"]),
+            "emu_shards": json.dumps(list(range(1, e["shards"] + 1)) if run_emu else []),
+            "boards": json.dumps([{"board": b, "slug": slug(b), "hil": b in hil_boards}
+                                  for b in selected]),
+            "hil": json.dumps([{"board": b, "slug": slug(b), "mode": s["hil"].get("mode", "device"),
+                                "agent_board": s["hil"]["agent_board"],
+                                "flaky": bool(s["hil"].get("flaky"))}
+                               for b, s in hil_boards.items()]),
+        }
+        for k, v in out.items():
+            print(f"{k}={v}")
+        return 0
+
     for board in selected:
         steps.append(build_step(board, board in hil_boards, gate))
     for board, spec in hil_boards.items():
