@@ -5,7 +5,9 @@
 #
 # HIL_MODE (set per board in boards.yml):
 #   device  flash and test the real board: twister --device-testing with the host's
-#           hardware map. Needs the probe/serial passed through (Linux hosts only).
+#           hardware map. The board is reached either through devices passed into
+#           the container (Linux host, udev rules) or over the network via
+#           agent/hil-serial-bridge (RFC2217; what the POC Mac uses for esp32c6).
 #   sim     run the same prebuilt bundle under QEMU with a normal twister run.
 #           This proves queue targeting, artifact handoff, gating, retries and the
 #           per-board lock. It does NOT exercise flashing, probes or real I/O.

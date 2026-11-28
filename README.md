@@ -27,7 +27,10 @@ Plans: default branch and scheduled builds run everything. Docs-only changes run
 
 `boards.yml` sets `hil.mode` per board:
 
-- **`device`**: flash and test the real board through a twister hardware map. Needs a **Linux** HIL host: Docker Desktop (macOS, Windows) cannot pass USB devices into containers.
+- **`device`**: flash and test the real board through a twister hardware map. Two ways to reach the board from the container:
+  - **Device passthrough** (Linux host): the probe and a stable `/dev/hil/<board>/serial` from the udev rules. This is the default `devices` list in `boards.yml`.
+  - **RFC2217 serial bridge** (any host, used on the POC Mac for `esp32c6_devkitc`): `agent/hil-serial-bridge` runs esptool's RFC2217 server on the host, bound to 127.0.0.1. The hardware map's `id` is `rfc2217://host.docker.internal:2217?ign_set_control`, which twister passes to the esp32 runner as `--esp-device`. Its `serial_pty` is `.buildkite/scripts/hil/rfc2217-console.py`. The board sets `devices: []`. This works for boards flashed over their UART (Espressif). Boards that need a debug probe (J-Link, CMSIS-DAP) still need passthrough.
+  - Docker Desktop's USB/IP support attached the ESP32-C6's CP2102N as `/dev/ttyUSB0` in the VM. Serial data worked, but esptool's DTR/RTS reset into the ROM loader failed every time, while the same probe works natively on macOS. It also needs a privileged helper container, so the POC doesn't use it.
 - **`sim`**: same queue, same bundle handoff, same lock, same `--device-testing` code path, but the "board" is QEMU. The build step records Zephyr's own QEMU command for the image (`sim-run.sh`). A no-op `--flash-command` stages it, and `--device-serial-pty` boots it.
 
 > **`sim` mode validates CI plumbing, not hardware.** It shows that jobs reach the right agent, the bundle arrives intact, the lock serializes, results are reported and retries behave. It says nothing about flashing, probes, USB, serial or timing on real silicon.
@@ -41,10 +44,12 @@ Plans: default branch and scheduled builds run everything. Docs-only changes run
   generate.py         dynamic pipeline generator (also --format=gha for GitHub Actions)
   boards.yml          boards, path scoping, HIL mapping and mode, emulation shards
   ci-image            pinned CI image tag
-  scripts/            plan, build, twister-emu, hil, annotate, lib.sh; sim/ = QEMU stand-in for a board
+  scripts/            plan, build, twister-emu, hil, annotate, lib.sh; sim/ = QEMU stand-in for a board;
+                      hil/rfc2217-console.py = console relay for bridged boards
 .github/workflows/ci.yml   same plan and scripts on GitHub Actions
 agent/
   agentctl            install/start/stop/kill/status/logs for local agents, no root
+  hil-serial-bridge   host-side RFC2217 bridge for a UART-flashed board (loopback only)
   config/             agent config templates (common + build/hil)
   hooks/              environment, pre-command (power-cycle), pre-exit (release probe/serial)
   *.example           udev rules, hardware map, power-cycle script for device-mode hosts
@@ -52,7 +57,7 @@ ci/image/             CI image: Dockerfile, pinned Python deps, build script
 ci/poc/bkapi.py       create, wait for and time builds via the REST API
 west.yml, CMakeLists.txt, prj.conf, src/     minimal app
 tests/emu/smoke       ztest on native_sim/native/64 and qemu_x86
-tests/hil/console     console-harness test on real boards (and qemu_cortex_m3 in sim mode)
+tests/hil/console     console-harness test on real boards (esp32c6 ran; qemu_cortex_m3 in sim mode)
 ```
 
 ## Run it locally (macOS or Linux, no root)
@@ -81,13 +86,25 @@ PLAN_CHANGED_FILES="boards/qemu_cortex_m3_ti_lm3s6965.overlay" python3 .buildkit
 PLAN_CHANGED_FILES="README.md" python3 .buildkite/generate.py --format=gha
 ```
 
-## Device-mode HIL host (Linux)
+## Device-mode HIL host
+
+**Linux, device passthrough:**
+
 
 - **Agent**: one per board, tagged `queue=hil,board=<agent_board>`, `spawn=1` (`ZCI_HIL_BOARDS="nrf52840dk" agent/agentctl install`).
 - **udev rules** (`agent/99-hil.rules.example`) give each board a stable `/dev/hil/<board>/serial`. Installing them needs root.
 - **Hardware map**: `~/.zephyr-ci/hil/hwmap.yml`, generated with `west twister --generate-hardware-map`. Platforms must be fully qualified (`nrf52840dk/nrf52840`).
 - **Power cycling** (optional): `~/.zephyr-ci/hil/power-cycle.sh` for your power-control hardware (`agent/power-cycle.example.sh`). Without it, the pre-command hook logs that it isn't power-cycling.
 - **Enable the board** in `boards.yml` (`enabled: true` or remove the key).
+
+**Any host, Espressif board over the RFC2217 bridge** (what ran on the POC Mac):
+
+1. `~/.zephyr-ci/venv/bin/python3 -m pip install 'esptool>=5,<6'`
+2. Run `agent/hil-serial-bridge /dev/cu.usbserial-XXXX 2217` and keep it running. It listens on loopback only, has no authentication, and serves one connection at a time.
+3. Add the board's entry from `agent/hwmap.example.yml` to `~/.zephyr-ci/hil/hwmap.yml`.
+4. Start the agent: `ZCI_HIL_BOARDS="simboard esp32c6" agent/agentctl install && agent/agentctl start hil-esp32c6`.
+
+On GitHub Actions a device-mode board runs only if its `agent_board` is listed in the repo variable `ZCI_DEVICE_HIL_RUNNERS`, with a matching `[self-hosted, hil, <agent_board>]` runner. Otherwise the plan drops it.
 
 ## Design choices worth knowing
 
@@ -116,4 +133,4 @@ PLAN_CHANGED_FILES="README.md" python3 .buildkite/generate.py --format=gha
 - Size deltas against the default branch in `annotate.sh` (download the last main build's `build.log` artifacts).
 - Selection by Kconfig or module changes (`west list` plus `git diff` on `west.yml`) instead of path rules.
 - Autoscaled `build` agents (Elastic CI Stack or Buildkite hosted agents), with HIL hosts staying on bare metal.
-- A Linux HIL host to validate `device` mode, the part `sim` mode cannot cover.
+- A Linux HIL host with probe passthrough, for boards that need a debug probe (nRF, NXP). The RFC2217 bridge covers only UART-flashed boards.
