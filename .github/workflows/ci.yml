@@ -82,9 +82,11 @@ jobs:
           ccache-cache-key: emu-${{ matrix.shard }}
       - working-directory: app
         env:
-          BUILDKITE_PARALLEL_JOB: ${{ matrix.shard - 1 }}
+          SHARD: ${{ matrix.shard }}
           BUILDKITE_PARALLEL_JOB_COUNT: ${{ strategy.job-total }}
-        run: .buildkite/scripts/twister-emu.sh ${{ needs.plan.outputs.emu_platforms }}
+          PLATFORMS: ${{ needs.plan.outputs.emu_platforms }}
+        # Expressions have no arithmetic; twister-emu.sh expects a 0-based index.
+        run: BUILDKITE_PARALLEL_JOB=$((SHARD - 1)) .buildkite/scripts/twister-emu.sh $PLATFORMS
       - if: always()
         uses: actions/upload-artifact@v7
         with:
