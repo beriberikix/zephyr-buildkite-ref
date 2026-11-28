@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Install as /etc/zephyr-hil/power-cycle.sh. Example: cut USB power to the board's hub port.
-# /etc/zephyr-hil/ports.env maps each agent_board to its uhubctl hub location and port:
+# Install as $ZCI_HOME/hil/power-cycle.sh (default ~/.zephyr-ci/hil/). Example: cut USB power to the board's hub port.
+# $ZCI_HOME/hil/ports.env maps each agent_board to its uhubctl hub location and port:
 #   nrf52840dk_hub=1-1.2
 #   nrf52840dk_port=3
 set -euo pipefail
 
 board="$1"
-source /etc/zephyr-hil/ports.env
+source "${ZCI_HOME:-$HOME/.zephyr-ci}/hil/ports.env"
 
 hub_var="${board}_hub"
 port_var="${board}_port"

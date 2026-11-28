@@ -1,4 +1,4 @@
-# Install as /etc/zephyr-hil/hwmap.yml on the HIL host (it is per-machine, not in the repo).
+# Install as $ZCI_HOME/hil/hwmap.yml (default ~/.zephyr-ci/hil/) on the HIL host (it is per-machine, not in the repo).
 # Generate a starting point with the hardware attached:
 #   west twister --generate-hardware-map hwmap.yml
 - connected: true
