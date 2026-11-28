@@ -1,32 +1,30 @@
 #!/usr/bin/env bash
 # Sourced by the in-container scripts. Layout inside the container:
-#   /workdir          persistent west workspace (volume keyed by west.yml hash)
+#   /workdir          persistent west workspace (named volume zci-ws-<west.yml hash>)
 #   /workdir/app      this repo, i.e. the Buildkite checkout mounted by the docker plugin
 #   /workdir/zephyr   west-managed projects (zephyr, modules/...)
+#   /ccache           persistent ccache (named volume zci-ccache)
+# The container runs as the agent's UID (propagate-uid-gid), so no ownership fix-up
+# is needed on exit.
 set -euo pipefail
 
 APP_DIR="$(pwd)"
 WS="$(dirname "$APP_DIR")"
 export ZEPHYR_BASE="$WS/zephyr"
 
-# The checkout is owned by the agent user; we run as root in the container.
+# Docker Desktop's file sharing can report the checkout under a different owner
+# than the container UID, which trips git's safe.directory check. HOME is per-container.
 git config --global --add safe.directory '*'
 
-# Hand build outputs back to the agent user so artifact upload and the
-# agent's next `git clean` work.
-fix_ownership() {
-  if [[ -n "${HOST_UID:-}" ]]; then
-    chown -R "${HOST_UID}:${HOST_GID:-$HOST_UID}" "$APP_DIR" 2>/dev/null || true
-  fi
-}
-trap fix_ownership EXIT
-
-# Cheap on a warm workspace: west only fetches what moved.
+# Cheap on a warm workspace: west only fetches what moved. Concurrent jobs on one
+# Docker host share the volume, so serialize init/update with flock on the volume
+# (a real kernel filesystem inside the Docker VM, so flock works across containers).
 prepare_workspace() {
-  mkdir -p "$WS"
+  local t0=$SECONDS
   (
-    flock 9   # jobs on one agent share the workspace volume; serialize the update
+    flock 9
     [[ -d "$WS/.west" ]] || west init -l "$APP_DIR"
     west update --narrow -o=--depth=1
   ) 9>"$WS/.prepare.lock"
+  echo "west workspace ready in $(( SECONDS - t0 ))s"
 }

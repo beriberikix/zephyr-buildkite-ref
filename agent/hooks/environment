@@ -1,20 +1,34 @@
 #!/usr/bin/env bash
-# Agent-side hook (hooks-path). Runs at the start of every job on this agent.
+# Agent-side hook, installed into the agent's hooks-path by `agent/agentctl install`.
+# Runs at the start of every job on this agent, before checkout.
+#
+# Everything host-specific lives under ZCI_HOME (default ~/.zephyr-ci), so no
+# root is needed and several hosts/users can differ without touching the repo:
+#   $ZCI_HOME/venv/            python + PyYAML for the plan step
+#   $ZCI_HOME/secrets.d/*.env  KEY=value files (Test Engine tokens), mode 0600
+#   $ZCI_HOME/hil/hwmap.yml    twister hardware map (device-mode HIL hosts)
+#   $ZCI_HOME/hil/power-cycle.sh   optional; see agent/power-cycle.example.sh
 set -euo pipefail
 
-# Lets the in-container scripts hand file ownership back to the agent user.
-export HOST_UID="$(id -u)" HOST_GID="$(id -g)"
+export ZCI_HOME="${ZCI_HOME:-$HOME/.zephyr-ci}"
+export ZCI_PYTHON="${ZCI_PYTHON:-$ZCI_HOME/venv/bin/python3}"
 
-if [[ "${BUILDKITE_AGENT_META_DATA_QUEUE:-}" == "hil" ]]; then
-  export HWMAP=/etc/zephyr-hil/hwmap.yml
+if [[ "${BUILDKITE_AGENT_META_DATA_QUEUE:-}" == "hil" && -r "$ZCI_HOME/hil/hwmap.yml" ]]; then
+  # Path as seen inside the container: pre-command copies the host file into the
+  # checkout, which the docker plugin mounts at /workdir/app.
+  export HWMAP=/workdir/app/.zci/hwmap.yml
 fi
 
-# Test Engine suite tokens etc. Root-owned, mode 0600, kept off the repo.
-for f in /etc/buildkite-agent/secrets.d/*.env; do
-  if [[ -r "$f" ]]; then
-    set -a
-    # shellcheck disable=SC1090
-    . "$f"
-    set +a
+# Secrets: only load files that are private to this user; never echo values.
+shopt -s nullglob
+for f in "$ZCI_HOME"/secrets.d/*.env; do
+  perms="$(stat -f '%Lp' "$f" 2>/dev/null || stat -c '%a' "$f")"
+  if [[ "$perms" != "600" && "$perms" != "400" ]]; then
+    echo "skipping $f: mode $perms, expected 600" >&2
+    continue
   fi
+  set -a
+  # shellcheck disable=SC1090
+  . "$f"
+  set +a
 done

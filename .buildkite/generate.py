@@ -27,6 +27,7 @@ CFG = yaml.safe_load((HERE / "boards.yml").read_text())
 # Pinned to the latest releases as of 2026-11 (checked with git ls-remote).
 DOCKER_PLUGIN = "docker#v5.14.0"
 COLLECTOR_PLUGIN = "test-collector#v1.12.0"
+ARTIFACTS_PLUGIN = "artifacts#v1.11.0"
 
 
 def _image() -> str:
@@ -137,22 +138,25 @@ def west_hash() -> str:
     return hashlib.sha256((ROOT / "west.yml").read_bytes()).hexdigest()[:12]
 
 
-def docker_plugin(devices: list[str] | None = None, volumes: list[str] | None = None) -> dict:
+def docker_plugin(devices: list[str] | None = None, env_extra: list[str] | None = None) -> dict:
     cfg = {
         "image": IMAGE,
         "workdir": "/workdir/app",  # the checkout is mounted here
+        # Caches are Docker named volumes, not host paths: no root needed to create
+        # them, nothing to configure per host, and on macOS the Zephyr tree lives in
+        # the VM's filesystem instead of a slow bind mount. They are per Docker
+        # daemon, so every agent on one host shares them.
         "volumes": [
-            f"/var/cache/zephyr-ws/{west_hash()}:/workdir",  # persistent west workspace
-            "/var/cache/ccache:/root/.cache/ccache",         # persistent ccache
-            *(volumes or []),
+            f"zci-ws-{west_hash()}:/workdir",  # persistent west workspace, keyed by west.yml
+            "zci-ccache:/ccache",               # persistent ccache (CCACHE_DIR in the image)
         ],
+        # Run as the agent's UID/GID so the checkout never gets root-owned files and
+        # the agent's next `git clean` works. The image is built for an arbitrary UID.
+        "propagate-uid-gid": True,
         "environment": [
-            "HOST_UID",
-            "HOST_GID",
-            "HWMAP",
             "BUILDKITE_PARALLEL_JOB",
             "BUILDKITE_PARALLEL_JOB_COUNT",
-            "CCACHE_DIR=/root/.cache/ccache",
+            *(env_extra or []),
         ],
     }
     if devices:
@@ -218,6 +222,12 @@ def build_step(board: str, hil: bool, gate: list[str]) -> dict:
 def hil_step(board: str, spec: dict, gate: list[str], after_emu: bool) -> dict:
     s = slug(board)
     ab = spec["hil"]["agent_board"]
+    mode = spec["hil"].get("mode", "device")
+    if mode not in ("device", "sim"):
+        raise SystemExit(f"{board}: hil.mode must be 'device' or 'sim', not {mode!r}")
+    # Device mode passes the probe and the board's stable serial symlink through.
+    # Docker Desktop (macOS/Windows) cannot do this; device mode needs a Linux host.
+    devices = ["/dev/bus/usb", f"/dev/hil/{ab}/serial"] if mode == "device" else None
     step = {
         "label": f":electric_plug: hil {board}",
         "key": f"hil-{s}",
@@ -227,11 +237,12 @@ def hil_step(board: str, spec: dict, gate: list[str], after_emu: bool) -> dict:
         # pipelines on purpose: two pipelines must not drive the same DK at once.
         "concurrency": 1,
         "concurrency_group": f"{ORG}/hil-{ab}",
+        "env": {"HIL_MODE": mode},
         "plugins": [
-            docker_plugin(
-                devices=["/dev/bus/usb", f"/dev/hil/{ab}/serial"],
-                volumes=["/etc/zephyr-hil:/etc/zephyr-hil:ro"],
-            ),
+            # Download on the host: the agent binary can't run inside the container
+            # on non-Linux hosts, and this keeps the agent token out of the container.
+            {ARTIFACTS_PLUGIN: {"download": f"hil-bundle-{s}.tar.gz", "step": f"build-{s}"}},
+            docker_plugin(devices=devices, env_extra=["HIL_MODE", "HWMAP"]),
             collector(f"twister-hil/{s}/twister.xml", "BK_TEST_ENGINE_TOKEN_HIL"),
         ],
         "artifact_paths": [
@@ -284,7 +295,8 @@ def main() -> int:
     if run_emu:
         steps.append(emu_step(gate))
 
-    hil_boards = {b: s for b, s in selected.items() if hil_allowed and s.get("hil")}
+    hil_boards = {b: s for b, s in selected.items()
+                  if hil_allowed and s.get("hil") and s["hil"].get("enabled", True)}
     for board in selected:
         steps.append(build_step(board, board in hil_boards, gate))
     for board, spec in hil_boards.items():

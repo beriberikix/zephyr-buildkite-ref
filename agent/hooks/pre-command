@@ -1,9 +1,25 @@
 #!/usr/bin/env bash
-# Every HIL job starts from a known hardware state.
+# Agent-side hook. Runs after checkout, before the command (and before plugins'
+# command hooks). Every HIL job starts from a known hardware state.
 set -euo pipefail
 
 if [[ "${BUILDKITE_AGENT_META_DATA_QUEUE:-}" == "hil" ]]; then
   board="${BUILDKITE_AGENT_META_DATA_BOARD:?hil agent must be tagged board=...}"
-  echo "--- power-cycling ${board}"
-  /etc/zephyr-hil/power-cycle.sh "$board"
+  ZCI_HOME="${ZCI_HOME:-$HOME/.zephyr-ci}"
+
+  if [[ -r "$ZCI_HOME/hil/hwmap.yml" ]]; then
+    mkdir -p .zci
+    cp "$ZCI_HOME/hil/hwmap.yml" .zci/hwmap.yml
+  fi
+
+  if [[ "${HIL_MODE:-device}" == "sim" ]]; then
+    echo "--- HIL_MODE=sim: no hardware to power-cycle for ${board}"
+  elif [[ -x "$ZCI_HOME/hil/power-cycle.sh" ]]; then
+    echo "--- power-cycling ${board}"
+    "$ZCI_HOME/hil/power-cycle.sh" "$board"
+  else
+    # Documented no-op: without a switchable hub the board is not reset between
+    # jobs. twister still resets it via the runner on flash.
+    echo "--- no $ZCI_HOME/hil/power-cycle.sh: not power-cycling ${board}"
+  fi
 fi

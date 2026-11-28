@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Run this POC's Buildkite agents as the current user. No root, no launchd.
+#
+#   agent/agentctl install         create $ZCI_HOME, venv, hooks, agent configs
+#   agent/agentctl start [name]    start agents (all, or: build | hil-<board>)
+#   agent/agentctl stop  [name]    graceful stop: finish the running job, then exit
+#   agent/agentctl kill  [name]    SIGKILL, for the agent-lost retry test
+#   agent/agentctl status          pid, liveness and last log line per agent
+#   agent/agentctl logs  <name>    tail -f that agent's log
+#
+# Environment (all optional):
+#   ZCI_HOME          host state; default ~/.zephyr-ci
+#   ZCI_TOKEN_FILE    file with BUILDKITE_AGENT_TOKEN=...; default ~/.config/zephyr-ci/agent.env
+#   ZCI_BUILD_SPAWN   parallel build-queue agents; default 2
+#   ZCI_HIL_BOARDS    space-separated board tags, one hil agent each; default "simboard"
+#   ZCI_REPO_REGEX    allowed-repositories; default: this checkout's file:// URL
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/.." && pwd)"
+ZCI_HOME="${ZCI_HOME:-$HOME/.zephyr-ci}"
+ZCI_TOKEN_FILE="${ZCI_TOKEN_FILE:-$HOME/.config/zephyr-ci/agent.env}"
+ZCI_BUILD_SPAWN="${ZCI_BUILD_SPAWN:-2}"
+ZCI_HIL_BOARDS="${ZCI_HIL_BOARDS:-simboard}"
+ZCI_REPO_REGEX="${ZCI_REPO_REGEX:-^file://$(printf '%s' "$REPO" | sed 's/[.[\*^$()+?{|]/\\&/g')/?$}"
+
+names() { echo build; for b in $ZCI_HIL_BOARDS; do echo "hil-$b"; done; }
+dir_of() { echo "$ZCI_HOME/agents/$1"; }
+pid_of() { cat "$(dir_of "$1")/agent.pid" 2>/dev/null || true; }
+alive() { local p; p="$(pid_of "$1")"; [[ -n "$p" ]] && kill -0 "$p" 2>/dev/null; }
+pick() { if [[ -n "${1:-}" ]]; then echo "$1"; else names; fi; }
+
+render() {  # render <name> <queue-template> [board]
+  local name="$1" tpl="$2" board="${3:-}" d; d="$(dir_of "$name")"
+  mkdir -p "$d/builds" "$d/plugins"
+  cat "$HERE/config/common.cfg" "$HERE/config/$tpl" | sed \
+    -e "s|@ZCI_HOME@|$ZCI_HOME|g" -e "s|@NAME@|$name|g" -e "s|@BOARD@|$board|g" \
+    -e "s|@BUILD_SPAWN@|$ZCI_BUILD_SPAWN|g" -e "s|@REPO_REGEX@|${ZCI_REPO_REGEX//\\/\\\\}|g" \
+    > "$d/agent.cfg"
+}
+
+cmd_install() {
+  mkdir -p "$ZCI_HOME"/{hooks,secrets.d,hil,git-mirrors,agents}
+  chmod 700 "$ZCI_HOME/secrets.d"
+  # Copy, don't symlink: a later `git pull` of this repo must not silently change
+  # what runs on the agent. Re-run install to update hooks.
+  install -m 0755 "$HERE"/hooks/* "$ZCI_HOME/hooks/"
+  if [[ ! -x "$ZCI_HOME/venv/bin/python3" ]]; then python3 -m venv "$ZCI_HOME/venv"; fi
+  "$ZCI_HOME/venv/bin/pip" -q install --disable-pip-version-check 'PyYAML>=6,<7'
+  render build build.cfg
+  for b in $ZCI_HIL_BOARDS; do render "hil-$b" hil.cfg "$b"; done
+  echo "installed into $ZCI_HOME (agents: $(names | tr '\n' ' '))"
+  echo "allowed-repositories: $ZCI_REPO_REGEX"
+}
+
+load_token() {
+  if [[ -z "${BUILDKITE_AGENT_TOKEN:-}" ]]; then
+    [[ -r "$ZCI_TOKEN_FILE" ]] || { echo "no BUILDKITE_AGENT_TOKEN and no $ZCI_TOKEN_FILE" >&2; exit 1; }
+    local perms; perms="$(stat -f '%Lp' "$ZCI_TOKEN_FILE" 2>/dev/null || stat -c '%a' "$ZCI_TOKEN_FILE")"
+    [[ "$perms" == 600 || "$perms" == 400 ]] || { echo "$ZCI_TOKEN_FILE must be mode 600 (is $perms)" >&2; exit 1; }
+    set -a; . "$ZCI_TOKEN_FILE"; set +a
+  fi
+  [[ -n "${BUILDKITE_AGENT_TOKEN:-}" ]] || { echo "BUILDKITE_AGENT_TOKEN not set in $ZCI_TOKEN_FILE" >&2; exit 1; }
+  # The API token is for bk/curl, never for agents or jobs.
+  unset BUILDKITE_API_TOKEN
+}
+
+cmd_start() {
+  load_token
+  for n in $(pick "${1:-}"); do
+    local d; d="$(dir_of "$n")"
+    [[ -f "$d/agent.cfg" ]] || { echo "$n: not installed; run agentctl install" >&2; exit 1; }
+    if alive "$n"; then echo "$n: already running (pid $(pid_of "$n"))"; continue; fi
+    ZCI_HOME="$ZCI_HOME" nohup buildkite-agent start --config "$d/agent.cfg" >>"$d/agent.log" 2>&1 &
+    echo $! > "$d/agent.pid"
+    echo "$n: started (pid $!, log $d/agent.log)"
+  done
+}
+
+cmd_signal() {  # cmd_signal <signal> [name]
+  local sig="$1"
+  for n in $(pick "${2:-}"); do
+    if alive "$n"; then kill "-$sig" "$(pid_of "$n")"; echo "$n: sent SIG$sig"; else echo "$n: not running"; fi
+  done
+}
+
+cmd_status() {
+  for n in $(names); do
+    local d; d="$(dir_of "$n")"
+    if alive "$n"; then printf '%-16s running  pid %-6s ' "$n" "$(pid_of "$n")"; else printf '%-16s stopped  %-10s ' "$n" ""; fi
+    tail -n 1 "$d/agent.log" 2>/dev/null | cut -c1-110 || echo
+  done
+}
+
+case "${1:-}" in
+  install) cmd_install ;;
+  start)   cmd_start "${2:-}" ;;
+  stop)    cmd_signal TERM "${2:-}" ;;
+  kill)    cmd_signal KILL "${2:-}" ;;
+  status)  cmd_status ;;
+  logs)    tail -f "$(dir_of "${2:?agentctl logs <name>}")/agent.log" ;;
+  *) sed -n '2,18p' "$0"; exit 2 ;;
+esac

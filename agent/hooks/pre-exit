@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 # Runs even when the job failed or was cancelled. Release anything that would
-# wedge the next job: debug servers holding the probe, terminals holding the serial port.
+# wedge the next job: debug servers holding the probe, terminals holding the
+# serial port. Never fails the job.
 set -uo pipefail
 
-if [[ "${BUILDKITE_AGENT_META_DATA_QUEUE:-}" == "hil" ]]; then
-  pkill -f JLinkGDBServer || true
-  pkill -f openocd || true
-  pkill -f 'pyocd' || true
+# Only in device mode: in sim mode there is no probe, and on a shared workstation
+# these pkills would hit the user's own debug sessions.
+if [[ "${BUILDKITE_AGENT_META_DATA_QUEUE:-}" == "hil" && "${HIL_MODE:-device}" == "device" ]]; then
+  for p in JLinkGDBServer openocd pyocd; do pkill -f "$p" 2>/dev/null || true; done
   board="${BUILDKITE_AGENT_META_DATA_BOARD:-}"
-  if [[ -n "$board" && -e "/dev/hil/${board}/serial" ]]; then
-    fuser -k "/dev/hil/${board}/serial" 2>/dev/null || true
+  serial="/dev/hil/${board}/serial"
+  if [[ -n "$board" && -e "$serial" ]] && command -v fuser >/dev/null; then
+    fuser -k "$serial" 2>/dev/null || true
   fi
 fi
 exit 0
