@@ -9,7 +9,8 @@
 #            host tools pruned to the QEMU systems we run (QEMU_KEEP)
 #   + host   gcc/make for native_sim/native/64, ccache 4.14 (upstream binary; see below)
 #   + python Zephyr v4.5.0 build and twister requirements (requirements.txt), pinned
-#            by constraints.txt
+#            by constraints.txt; esptool and pyocd for HIL flashing
+#   + packs  CMSIS device packs for pyocd (frdm_mcxa153)
 #
 # Build:  ci/image/build.sh            (tag comes from .buildkite/ci-image)
 #
@@ -59,6 +60,12 @@ COPY requirements.txt constraints.txt /tmp/py/
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
     pip install -r /tmp/py/requirements.txt -c /tmp/py/constraints.txt \
  && rm -rf /tmp/py
+
+# CMSIS device packs for pyocd targets that aren't built in, pinned by checksum.
+# Passed per board via the hardware map: runner_params --tool-opt=--pack=<file>.
+# This avoids pyocd's ~150 MB pack index and an unpinned "latest" download.
+ADD --chmod=0644 --checksum=sha256:ec99e31770aa2d80b0b78f624f3a4728f1fc1baddf979437bdf096ce3c46aef7 \
+    https://mcuxpresso.nxp.com/cmsis_pack/repo/NXP.MCXA153_DFP.26.09.00.pack /opt/cmsis-packs/NXP.MCXA153_DFP.26.09.00.pack
 
 # Writable locations for an arbitrary UID. /workdir and /ccache are mountpoints for
 # named volumes; Docker copies this mode into a new, empty volume.

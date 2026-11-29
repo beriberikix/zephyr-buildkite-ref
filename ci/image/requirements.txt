@@ -2,8 +2,7 @@
 #   scripts/requirements-base.txt + requirements-build-test.txt (verbatim, below)
 #   + the parts of requirements-run-test.txt twister needs for console/ztest
 #     harnesses and hardware maps. Dropped from run-test: opencv-python, numpy,
-#     python-can, zeroconf, spdx-tools, spdx3-validate (camera/CAN/SBOM tests),
-#     and pyocd (only for the HIL device variant).
+#     python-can, zeroconf, spdx-tools, spdx3-validate (camera/CAN/SBOM tests).
 # Regenerate when bumping Zephyr; constraints.txt pins the resolved versions.
 
 # --- requirements-base.txt @ v4.5.0
@@ -44,3 +43,5 @@ cbor>=1.0.0
 
 # --- HIL flashing for Espressif boards (west flash --runner esp32)
 esptool>=5,<6
+# --- HIL flashing over CMSIS-DAP (west flash --runner pyocd), e.g. NXP MCU-Link
+pyocd>=0.38,<0.47
