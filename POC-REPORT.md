@@ -13,9 +13,15 @@ Dates: 2026-11-28 to 2026-11-29. Every number here was measured in this POC unle
 - **GitHub Actions needs no infrastructure for the build and emulation tiers** and cost about $0.16 per warm full run in billable minutes. Buildkite's own pricing and the cost of running agent hosts were not measured.
 - **The reference design needed 19 fixes** to work end to end, all committed (see "Problems found").
 
-**Not settled.** Whether self-hosted GitHub Actions runners close the speed gap and handle HIL as well; see "Open questions". Also untested: power cycling, SEGGER's own tools, scheduled builds, and fork PRs on GitHub Actions.
+- **On the same HIL host, GitHub Actions matched Buildkite.** A self-hosted runner on the Pi ran the nRF52840 DK job in the same container: 64 s and 80 s per job, against 66 s and 73 s on Buildkite. Flashing and testing took about 3 s on both. So the speed gap is hosted against self-hosted runners, not the platform.
 
-**Recommendation.** If HIL is part of the plan, move Zephyr CI to Buildkite with Linux HIL hosts (passthrough, one agent per board, a powered USB hub). The next step is a two-week pilot on one real team repo: one Linux HIL host, the CI image in a registry, agents under systemd, and Buildkite pricing confirmed for the team's size. If HIL is not needed soon, GitHub Actions with the build and emulation tiers is enough, and costs less to run.
+**Not settled.** Power cycling, SEGGER's own tools, scheduled builds, fork PRs on GitHub Actions, and Buildkite's price for the team.
+
+**Recommendation.** Either platform can run this CI, HIL included, once the agents or runners are self-hosted next to the boards. The choice comes down to the pipeline model and cost, not speed.
+- **Buildkite** if HIL is central and grows past a few boards: runtime job generation, automatic retry of lost agents, soft-fail without a red PR check, and a fork gate before any code runs. These were all measured here, and each needs a workaround on GitHub Actions.
+- **GitHub Actions** if the team wants one platform it already pays for: hosted runners for build and emulation, and self-hosted runners only on the HIL hosts. The HIL job here needed about 20 lines of workflow.
+
+Next step: confirm Buildkite pricing for the team's size, then run a two-week pilot on one real team repo with one Linux HIL host on whichever platform wins on cost. Use the CI image from a registry, run agents or runners under systemd, and give the boards a powered USB hub.
 
 ## What ran
 
@@ -31,7 +37,8 @@ Dates: 2026-11-28 to 2026-11-29. Every number here was measured in this POC unle
 | Scenarios 1–8 on Buildkite | ran (results below) |
 | Scenario 9, Test Engine | **ran, green** (#26). `zephyr-emu` received 2 passing executions per build (#25, #26). `zephyr-hil` received 4 from #26: three on the Pi, one sim. The first attempt (#25) failed an empty emu shard; see problem 19. The HIL token also has to be on every remote HIL host. |
 | GitHub Actions `ci.yml` in a private repo, hosted `ubuntu-24.04` runners | ran: cold, warm, scenarios 1, 2, 6, 7b, 8 |
-| GitHub Actions: fork PR, runner loss, self-hosted HIL | **not run** (private repo with no forks; hosted runners can't be killed; no self-hosted runner). Documented behavior only. |
+| GitHub Actions self-hosted runner on the Pi, real-board HIL (nRF52840 DK) | **ran, green** (runs 46319196542, 46321141118). Same CI container, workspace volume, devices and hardware map as the Buildkite step. |
+| GitHub Actions: fork PR, runner loss | **not run** (private repo with no forks; hosted runners can't be killed). Documented behavior only. |
 
 ## Measurements
 
@@ -47,9 +54,10 @@ Dates: 2026-11-28 to 2026-11-29. Every number here was measured in this POC unle
 | Emu shard, warm, job total | 10–13 s | 2m 38s–2m 51s (twister step 3–22 s) |
 | HIL job, warm (sim) | 7–9 s, test 1.3 s | 2m 13s, test step 4 s |
 | HIL job, real FRDM-MCXA153, Pi passthrough (pyocd) | 70.4 s (#23, run alongside the ESP32-C6 job on the same Pi). Flash command to pass 14.7 s; pyocd erased 24,576 bytes and programmed 18,688 bytes at 11.6 kB/s | not run |
-| HIL job, real nRF52840 DK, Pi passthrough (OpenOCD, J-Link OB) | 160.4 s (#24, concurrent with the other two Pi boards). Flash command to pass 7.8 s; OpenOCD wrote 20,744 bytes in 0.85 s | not run |
+| HIL job, real nRF52840 DK, Pi passthrough (OpenOCD, J-Link OB) | 160.4 s (#24, concurrent with the other two Pi boards). Flash command to pass 7.8 s; OpenOCD wrote 20,744 bytes in 0.85 s | not run on hosted runners |
+| HIL job, real nRF52840 DK, alone, same Pi and container | **66.3 s, 73.1 s** (#28, #27). Flash command to pass 2.7–3.2 s | **self-hosted runner: 64 s, 80 s** (runs 46319196542, 46321141118). Runner "Set up job" 13 s and 30 s; flash command to pass 2.8 s |
 | HIL job, one Pi board alone, #24 retries | ESP32-C6 68.8 s, flash command to pass 7.1 s. MCXA153 68.5 s, flash command to pass 6.9 s | not run |
-| HIL job, real ESP32-C6, Pi passthrough | 50.6 s (#21), 57.7 s (#22), 73.8 s (#23, concurrent with the MCXA153 job). Flash command 6.2 s, of which the write is 2.4 s; serial attach to pass 0.8 s | not run: hosted runners can't reach the board, and there's no self-hosted runner |
+| HIL job, real ESP32-C6, Pi passthrough | 50.6 s (#21), 57.7 s (#22), 73.8 s (#23, concurrent with the MCXA153 job). Flash command 6.2 s, of which the write is 2.4 s; serial attach to pass 0.8 s | not run: hosted runners can't reach the board; the self-hosted runner was set up for the nRF52840 DK only |
 | HIL job, real ESP32-C6, Mac RFC2217 bridge | 75.5 s (#18), 75.7 s (#19). Flash command about 41 s, of which the write is 5.0 s; serial attach to pass about 27 s | not run |
 | ccache, nrf52840dk, warm | 123/123 hits | 123/123 hits (only with `CCACHE_IGNOREOPTIONS`) |
 | Queue wait, warm | up to 28 s (7 jobs on 2 build agents) | ~1–3 s to pick up a hosted runner |
@@ -120,6 +128,14 @@ Three boards, three flashing methods: an ESP32-C6-DevKitC-1 over its CP2102N UAR
 - #26 then ran all three at once and passed (nRF 74.6 s, ESP32-C6 137.3 s, MCXA153 136.2 s), with one under-voltage event logged. So the failure is intermittent, not deterministic.
 - Fix to try first: a proper supply and a powered USB hub. If flashes still time out under load, serialize HIL jobs per host as well as per board.
 
+**Self-hosted GitHub Actions runner on the same Pi.**
+- actions/runner 2.338.2 (linux-arm64, checksum checked against the release notes), registered to the repo with labels `hil,nrf52840dk`, run with `run.sh` (no service, no root).
+- The workflow's device-mode HIL step runs `hil.sh` with `docker run`: the same image, `zci-ws-<hash>` workspace volume, `/dev/bus/usb` and serial devices, `dialout` group and host hardware map as the Buildkite docker plugin. Sim mode keeps `action-zephyr-setup` on hosted runners.
+- Two runs passed: 64 s and 80 s per job, against 66 s and 73 s for Buildkite-only nRF builds (#27, #28) on the same host. Flash command to pass was 2.7–3.2 s on both platforms. The difference is the runner's "Set up job" (13 s, then 30 s) against Buildkite's checkout and plugin setup; neither was tuned.
+- On both platforms about 10–35 s pass between twister's last line and the end of the step. That's container teardown on this Pi, not test time.
+- **The two systems can't share a board safely.** Buildkite's concurrency group and GitHub's `concurrency` group each serialize only their own jobs. With both live, a push could make both flash the nRF52840 DK at once. For the test, the Buildkite agent for that board was stopped while GitHub jobs ran. After the test the runner was stopped and the `ZCI_DEVICE_HIL_RUNNERS` variable removed. A team running both needs a host-side lock, or one owner per board.
+- GitHub recommends against self-hosted runners on public repositories, because fork PRs can run code on them. This repo is private. Buildkite's fork gate (problem 3) covers that case.
+
 **The Mac: ESP32-C6 without Linux passthrough.** Zephyr target `esp32c6_devkitc/esp32c6/hpcore`, flashed with the `esp32` runner (esptool 5.7.0); the test is the console harness. Docker Desktop has no device passthrough, so two routes were tried.
 
 **USB/IP (Docker Desktop's documented route).** Three attempts, then abandoned:
@@ -187,7 +203,7 @@ Three boards, three flashing methods: an ESP32-C6-DevKitC-1 over its CP2102N UAR
 - **HIL lock cost.** Both platforms serialized the HIL jobs.
   - In sim mode, Buildkite holds the lock for about 7 s. GitHub Actions holds it for about 2.5 minutes per job, because the setup runs inside the locked job. With one physical board, that's roughly 20× more board time per job.
   - On real boards, Buildkite held it for 51–69 s per job on the Pi when the job ran alone (passthrough, all three boards) and about 76 s on the Mac (bridge). Only about 7 s of that is flashing and testing; the rest is checkout, `west update`, artifact download and container start.
-  - A GitHub Actions self-hosted runner on the same board was not tried. Whether it would add the same ~2 min setup inside the lock depends on how that runner is provisioned.
+  - A GitHub Actions self-hosted runner on the same Pi, running the same container, held the nRF52840 DK for 64–80 s against Buildkite's 66–73 s. The ~2 min hosted-runner setup doesn't apply there.
 - **Infrastructure retries.** `retry.automatic` on `exit_status: -1` recovered a killed agent with no human involved (about 3 min to detect). GitHub Actions has no built-in automatic retry.
 - **Soft-fail semantics.** Buildkite's `soft_fail` is a distinct state. GitHub's `continue-on-error` turns the run green but leaves a red check on the PR, which a required check would block on.
 - **Fork gating before code runs.** A Buildkite-side `block` with `if: build.pull_request.repository.fork` holds the build before any agent work. GitHub Actions has approval policies at the repo level, which is good, but they're all-or-nothing per run.
@@ -205,7 +221,7 @@ Three boards, three flashing methods: an ESP32-C6-DevKitC-1 over its CP2102N UAR
 
 - Buildkite pricing. Check the current per-user and hosted-agent pricing for your plan.
 - The operating cost of the agent hosts.
-- Real-hardware HIL on GitHub Actions, and SEGGER's `jlink` runner on either platform.
+- SEGGER's `jlink` runner on either platform. Real-hardware HIL on GitHub Actions ran for one board only.
 
 ## POC-to-team changes
 
@@ -233,6 +249,6 @@ Three boards, three flashing methods: an ESP32-C6-DevKitC-1 over its CP2102N UAR
 ## Open questions
 
 - Which boards does the team need under HIL? UART-flashed boards are proven on Linux and macOS hosts, CMSIS-DAP-flashed boards (pyocd) and J-Link OB boards (OpenOCD) on Linux. Concurrent jobs on one host, and SEGGER-only flows such as nrfutil and RTT, are the remaining gaps.
-- Would the team accept self-hosted GitHub Actions runners? Comparing those against Buildkite agents is the like-for-like test this POC didn't run.
+- Would the team accept self-hosted GitHub Actions runners for HIL? They matched Buildkite's speed here (one board, two runs each). The open part is operations: runner updates, the public-repo fork risk, and sharing boards between systems.
 - Buildkite plan and cost for the expected number of users and agents.
 - Do fork PRs need to run at all, or only after a maintainer applies a label?

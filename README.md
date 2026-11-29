@@ -121,7 +121,7 @@ PLAN_CHANGED_FILES="README.md" python3 .buildkite/generate.py --format=gha
 3. Add the board's entry from `agent/hwmap.example.yml` to `~/.zephyr-ci/hil/hwmap.yml`.
 4. Start the agent: `ZCI_HIL_BOARDS="simboard esp32c6" agent/agentctl install && agent/agentctl start hil-esp32c6`.
 
-On GitHub Actions a device-mode board runs only if its `agent_board` is listed in the repo variable `ZCI_DEVICE_HIL_RUNNERS`, with a matching `[self-hosted, hil, <agent_board>]` runner. Otherwise the plan drops it.
+On GitHub Actions a device-mode board runs only if its `agent_board` is listed in the repo variable `ZCI_DEVICE_HIL_RUNNERS`, with a matching `[self-hosted, hil, <agent_board>]` runner. Otherwise the plan drops it. The runner goes on the same Linux HIL host (Docker, udev rules, `~/.zephyr-ci/hil/hwmap.yml`), and the job runs `hil.sh` in the CI container exactly as Buildkite does; this ran for the nRF52840 DK. Don't let Buildkite and GitHub Actions drive the same board: their locks don't see each other.
 
 ## Design choices worth knowing
 
