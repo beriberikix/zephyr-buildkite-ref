@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Runs on the host agent after the builds. Posts per-board memory usage to the build page.
 set -euo pipefail
 

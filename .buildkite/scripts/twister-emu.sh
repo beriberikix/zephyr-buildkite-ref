@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # usage: twister-emu.sh <platform>...
 # One Buildkite parallel job runs one twister shard.
 source "$(dirname "$0")/lib.sh"

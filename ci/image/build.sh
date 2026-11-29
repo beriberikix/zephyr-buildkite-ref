@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Build the CI image for the local architecture and load it into Docker.
 #
 #   ci/image/build.sh           build with the pinned constraints.txt

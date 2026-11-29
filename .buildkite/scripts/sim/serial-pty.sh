@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # twister --device-serial-pty for HIL_MODE=sim. twister talks to this process as
 # if it were the board's serial port. Waits for flash.sh to stage an image, then
 # replaces itself with QEMU so twister's terminate kills the emulator directly.

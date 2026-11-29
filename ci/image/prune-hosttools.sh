@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # usage: prune-hosttools.sh <hosttools dir> <qemu-system-binary-to-keep>...
 # Drops parts of the Zephyr SDK host tools this pipeline never uses (measured on
 # SDK 1.0.1 aarch64 host tools, 1.2 GB unpacked):

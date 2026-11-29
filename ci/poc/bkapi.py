@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Drive and time POC builds through the Buildkite REST API (stdlib only).
 
     ci/poc/bkapi.py create --branch b --commit SHA [--message m] [--env K=V ...]

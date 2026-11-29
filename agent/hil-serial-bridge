@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Host-side serial bridge for an Espressif HIL board whose USB-UART cannot be
 # passed into the CI container (Docker Desktop on macOS, or any host where you
 # don't want USB in containers). Runs esptool's RFC2217 server on the host; the

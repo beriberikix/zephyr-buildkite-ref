@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Runs on the host agent. Needs python3 + PyYAML; the agent environment hook
 # points ZCI_PYTHON at a venv that has it (see agent/agentctl).
 set -euo pipefail

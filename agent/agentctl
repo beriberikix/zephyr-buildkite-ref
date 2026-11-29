@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Run this POC's Buildkite agents as the current user. No root, no launchd.
 #
 #   agent/agentctl install         create $ZCI_HOME, venv, hooks, agent configs

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # twister --flash-command for HIL_MODE=sim. Called as:
 #   flash.sh --build-dir <dir> [--board-id <id>] [extra args]
 # "Flashing" a simulated board only records which image the serial-pty script

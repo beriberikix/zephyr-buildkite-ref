@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Agent-side hook, installed into the agent's hooks-path by `agent/agentctl install`.
 # Runs at the start of every job on this agent, before checkout.
 #

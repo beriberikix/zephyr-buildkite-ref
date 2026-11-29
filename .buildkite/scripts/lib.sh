@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Sourced by the in-container scripts. Layout inside the container:
 #   /workdir          persistent west workspace (named volume zci-ws-<west.yml hash>)
 #   /workdir/app      this repo, i.e. the Buildkite checkout mounted by the docker plugin

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # usage: build.sh <board> <slug> [hil]
 # Builds the firmware once. With "hil" it also builds the HIL tests (no run) and
 # bundles the twister output dir, so the HIL agent only flashes and tests.

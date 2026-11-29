@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # usage: hil.sh <board> <slug>
 # Runs on a hil-queue agent inside the CI container. The artifacts plugin has
 # already downloaded hil-bundle-<slug>.tar.gz into the checkout. Nothing is compiled here.

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
 #include <zephyr/ztest.h>
 
 ZTEST(smoke, test_arith)

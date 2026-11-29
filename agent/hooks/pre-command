@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Agent-side hook. Runs after checkout, before the command (and before plugins'
 # command hooks). Every HIL job starts from a known hardware state.
 set -euo pipefail

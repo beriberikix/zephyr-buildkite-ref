@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Runs even when the job failed or was cancelled. Release anything that would
 # wedge the next job: debug servers holding the probe, terminals holding the
 # serial port. Never fails the job.

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Install as $ZCI_HOME/hil/power-cycle.sh (default ~/.zephyr-ci/hil/). Example: cut USB power to the board's hub port.
 # $ZCI_HOME/hil/ports.env maps each agent_board to its uhubctl hub location and port:
 #   nrf52840dk_hub=1-1.2

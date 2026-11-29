@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Generate the Buildkite pipeline for this Zephyr app (JSON on stdout).
 
     python3 .buildkite/generate.py | jq .          # inspect locally

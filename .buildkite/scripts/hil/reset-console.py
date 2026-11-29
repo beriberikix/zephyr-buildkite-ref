@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """twister serial_pty for boards flashed over their own UART (Espressif).
 
 twister runs this with a pty as stdin/stdout and treats it as the board's serial
