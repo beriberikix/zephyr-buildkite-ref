@@ -3,7 +3,7 @@
 # passed into the CI container (Docker Desktop on macOS, or any host where you
 # don't want USB in containers). Runs esptool's RFC2217 server on the host; the
 # container flashes with `esptool --port rfc2217://...` and reads the console
-# through .buildkite/scripts/hil/rfc2217-console.py. The server performs the
+# through .buildkite/scripts/hil/reset-console.py. The server performs the
 # DTR/RTS reset sequences locally, so no modem-line timing crosses the network.
 #
 #   agent/hil-serial-bridge <serial-port> [tcp-port]      (foreground)

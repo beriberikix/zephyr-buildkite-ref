@@ -29,7 +29,7 @@ Plans: default branch and scheduled builds run everything. Docs-only changes run
 
 - **`device`**: flash and test the real board through a twister hardware map. Two ways to reach the board from the container:
   - **Device passthrough** (Linux host): the probe and a stable `/dev/hil/<board>/serial` from the udev rules. This is the default `devices` list in `boards.yml`.
-  - **RFC2217 serial bridge** (any host, used on the POC Mac for `esp32c6_devkitc`): `agent/hil-serial-bridge` runs esptool's RFC2217 server on the host, bound to 127.0.0.1. The hardware map's `id` is `rfc2217://host.docker.internal:2217?ign_set_control`, which twister passes to the esp32 runner as `--esp-device`. Its `serial_pty` is `.buildkite/scripts/hil/rfc2217-console.py`. The board sets `devices: []`. This works for boards flashed over their UART (Espressif). Boards that need a debug probe (J-Link, CMSIS-DAP) still need passthrough.
+  - **RFC2217 serial bridge** (any host, used on the POC Mac for `esp32c6_devkitc`): `agent/hil-serial-bridge` runs esptool's RFC2217 server on the host, bound to 127.0.0.1. The hardware map's `id` is `rfc2217://host.docker.internal:2217?ign_set_control`, which twister passes to the esp32 runner as `--esp-device`. Its `serial_pty` is `.buildkite/scripts/hil/reset-console.py`. The board sets `devices: []`. This works for boards flashed over their UART (Espressif). Boards that need a debug probe (J-Link, CMSIS-DAP) still need passthrough.
   - Docker Desktop's USB/IP support attached the ESP32-C6's CP2102N as `/dev/ttyUSB0` in the VM. Serial data worked, but esptool's DTR/RTS reset into the ROM loader failed every time, while the same probe works natively on macOS. It also needs a privileged helper container, so the POC doesn't use it.
 - **`sim`**: same queue, same bundle handoff, same lock, same `--device-testing` code path, but the "board" is QEMU. The build step records Zephyr's own QEMU command for the image (`sim-run.sh`). A no-op `--flash-command` stages it, and `--device-serial-pty` boots it.
 
@@ -45,7 +45,7 @@ Plans: default branch and scheduled builds run everything. Docs-only changes run
   boards.yml          boards, path scoping, HIL mapping and mode, emulation shards
   ci-image            pinned CI image tag
   scripts/            plan, build, twister-emu, hil, annotate, lib.sh; sim/ = QEMU stand-in for a board;
-                      hil/rfc2217-console.py = console relay for bridged boards
+                      hil/reset-console.py = console relay for bridged boards
 .github/workflows/ci.yml   same plan and scripts on GitHub Actions
 agent/
   agentctl            install/start/stop/kill/status/logs for local agents, no root

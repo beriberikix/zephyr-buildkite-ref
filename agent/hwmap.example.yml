@@ -15,7 +15,10 @@
   platform: esp32c6_devkitc/esp32c6/hpcore
   product: CP2102N USB to UART Bridge Controller
   runner: esp32
-  serial: /dev/hil/esp32c6/serial
+  # Not `serial:`: twister would hold the port during flashing and eat esptool's
+  # replies. flash_before + reset-console.py opens it only after flashing.
+  serial_pty: "python3 /workdir/app/.buildkite/scripts/hil/reset-console.py /dev/hil/esp32c6/serial"
+  flash_before: true
 
 # A board reached through agent/hil-serial-bridge (RFC2217) instead of a device
 # passed into the container: Espressif boards on a Docker Desktop host. `id` is
@@ -26,5 +29,5 @@
   platform: esp32c6_devkitc/esp32c6/hpcore
   product: CP2102N USB to UART Bridge Controller
   runner: esp32
-  serial_pty: "python3 /workdir/app/.buildkite/scripts/hil/rfc2217-console.py rfc2217://host.docker.internal:2217?ign_set_control"
+  serial_pty: "python3 /workdir/app/.buildkite/scripts/hil/reset-console.py rfc2217://host.docker.internal:2217?ign_set_control"
   flash_before: true

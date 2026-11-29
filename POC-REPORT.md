@@ -70,7 +70,7 @@ Board: an ESP32-C6-DevKitC-1, plugged into the Mac through its CP2102N UART port
 **RFC2217 bridge (used).**
 - `agent/hil-serial-bridge` runs esptool's `esp_rfc2217_server` on the host. It's patched to bind 127.0.0.1, because upstream binds all interfaces with no authentication.
 - The hardware map gives twister `rfc2217://host.docker.internal:2217?ign_set_control` as the board id. Twister passes that id to the esp32 runner as `--esp-device`.
-- `rfc2217-console.py` relays the console as `serial_pty`, and `flash_before: true` serializes the bridge's single connection.
+- `reset-console.py` relays the console as `serial_pty`, and `flash_before: true` serializes the bridge's single connection.
 - No privileged container, no root, no USB in the container. The server performs the reset sequences on the host, so no modem-line timing crosses the network.
 - Evidence (#19, from `handler.log`): the ROM banner, Zephyr's simple boot with the image's compile time (`22:31:58`, built in the same build), then `HIL READY`. 1 of 1 test passed.
 - Scope: this covers UART-flashed boards. Boards flashed through a debug probe need device passthrough on a Linux host, which was not tested.

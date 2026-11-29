@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
-"""twister serial_pty for a board behind an RFC2217 bridge (agent/hil-serial-bridge).
+"""twister serial_pty for boards flashed over their own UART (Espressif).
 
 twister runs this with a pty as stdin/stdout and treats it as the board's serial
-port. Used with `flash_before: true` in the hardware map: twister flashes first
-(esptool holds the single RFC2217 connection), then starts this script, which
-connects, resets the board through the auto-reset circuit (RTS -> EN, DTR -> IO0/9
-kept high) and relays the console. The reset means the boot output is captured
-from the start instead of racing the post-flash reset.
+port. Use it with `flash_before: true` in the hardware map. twister then flashes
+first, with nothing else reading the port, and only then starts this script. The
+script opens the port, resets the board through the auto-reset circuit
+(RTS -> EN, with DTR -> IO9 kept high) and relays the console.
 
-usage: rfc2217-console.py rfc2217://host.docker.internal:2217 [baud]
+Why: if twister holds the port while esptool flashes, it eats the ROM loader's
+replies ("Failed to start stub flasher. Unexpected response: b'HAI'"). Opening the
+port only after flashing would race the post-flash reset and miss the boot
+output; resetting here captures it from the start.
+
+The port is any pyserial URL:
+  /dev/hil/esp32c6/serial                              (Linux host, passthrough)
+  rfc2217://host.docker.internal:2217?ign_set_control  (agent/hil-serial-bridge)
+
+usage: reset-console.py <port-or-url> [baud]
 """
 import os
 import selectors
@@ -20,7 +28,7 @@ import serial
 url = sys.argv[1]
 baud = int(sys.argv[2]) if len(sys.argv) > 2 else 115200
 
-# The flasher may still be closing its connection; the server accepts one at a time.
+# The flasher may still be closing the port (an RFC2217 bridge serves one client).
 for attempt in range(50):
     try:
         ser = serial.serial_for_url(url, baudrate=baud, timeout=0, do_not_open=True)
@@ -31,7 +39,7 @@ for attempt in range(50):
     except (serial.SerialException, OSError):
         time.sleep(0.2)
 else:
-    sys.stderr.write(f"rfc2217-console: cannot connect to {url}\n")
+    sys.stderr.write(f"reset-console: cannot open {url}\n")
     sys.exit(1)
 
 ser.reset_input_buffer()   # drop stale bytes before the reset, not after it
