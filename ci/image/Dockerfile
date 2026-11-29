@@ -30,12 +30,16 @@ ARG QEMU_KEEP="qemu-system-i386 qemu-system-x86_64 qemu-system-arm"
 
 # Host packages. wget/xz are needed by setup.sh to fetch toolchains and are removed after.
 # Pruning happens in the same layer, otherwise it saves nothing.
+# openocd: Debian's build links the system libjaylink (0.4.0 in trixie). The SDK's
+# OpenOCD bundles libjaylink 0.3.1, which predates J-Link USB PID 0x1024 (the J-Link
+# OB on current nRF DKs) and reports "No J-Link device found". HIL hardware maps
+# select it with --openocd=/usr/bin/openocd; SEGGER's own J-Link software is not needed.
 COPY --chmod=0755 prune-hosttools.sh /tmp/
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     apt-get -y update \
  && apt-get -y install --no-install-recommends \
-      file gcc libc6-dev make util-linux xz-utils wget \
+      file gcc libc6-dev make openocd util-linux xz-utils wget \
  && ${ZEPHYR_SDK_INSTALL_DIR}/setup.sh -c -h ${ZEPHYR_SDK_TOOLCHAINS} \
  && /tmp/prune-hosttools.sh "${ZEPHYR_SDK_INSTALL_DIR}/hosttools" ${QEMU_KEEP} \
  && apt-get -y remove --purge wget \

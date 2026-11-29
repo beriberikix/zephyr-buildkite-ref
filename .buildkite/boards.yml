@@ -28,9 +28,11 @@ ignore_paths:
 #                Default: /dev/bus/usb and /dev/hil/<agent_board>/serial (Linux,
 #                agent/99-hil.rules). [] for a board reached over the network.
 boards:
+  # Real board on the Raspberry Pi 4: flashed through its J-Link OB with Debian's
+  # OpenOCD over /dev/bus/usb (no SEGGER software); console on the J-Link VCOM.
   nrf52840dk/nrf52840:
     paths: ["boards/nrf52840dk_nrf52840*"]
-    hil: {agent_board: nrf52840dk, mode: device, enabled: false}   # no rig attached in the POC
+    hil: {agent_board: nrf52840dk, mode: device}
 
   frdm_k64f:
     paths: ["boards/frdm_k64f*"]

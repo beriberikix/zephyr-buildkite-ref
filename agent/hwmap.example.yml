@@ -1,11 +1,18 @@
 # Install as $ZCI_HOME/hil/hwmap.yml (default ~/.zephyr-ci/hil/) on the HIL host (it is per-machine, not in the repo).
 # Generate a starting point with the hardware attached:
 #   west twister --generate-hardware-map hwmap.yml
+# J-Link OB board on a Linux host, without SEGGER software: Debian's OpenOCD in
+# the CI image (the SDK's bundled libjaylink can't see PID 0x1024). The openocd
+# runner only exports --dev-id to board scripts, so select the probe explicitly.
+# Keep the id quoted: J-Link serials have leading zeros.
 - connected: true
-  id: "000683123456"
+  id: "000683612121"
   platform: nrf52840dk/nrf52840
   product: J-Link
-  runner: jlink
+  runner: openocd
+  runner_params:
+    - --openocd=/usr/bin/openocd
+    - --cmd-pre-init=adapter serial 000683612121
   serial: /dev/hil/nrf52840dk/serial
 
 # Probe-flashed board on a Linux host: pyocd over the MCU-Link's CMSIS-DAP.
