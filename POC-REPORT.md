@@ -12,7 +12,7 @@ Date: 2026-11-28. Every number here was measured in this POC unless marked other
 | CI image `zephyr-app-ci:v4.5.0-sdk1.0.1-r2` built locally | ran |
 | Emulation (`native_sim/native/64`, `qemu_x86`, 3 shards), 4 board builds, memory annotation | ran, green |
 | HIL in `sim` mode (QEMU `qemu_cortex_m3` on the `hil` queue) | ran, green |
-| HIL in `device` mode on real hardware (Phase 4) | **ran, green** on an ESP32-C6-DevKitC, two ways:<br>• Linux passthrough on a Raspberry Pi 4 (#21, #22)<br>• the Mac through a host-side RFC2217 serial bridge (#18, #19)<br>Docker Desktop USB/IP was tried first: it attached, but couldn't reset the chip into its ROM loader. Probe-flashed boards (nRF, NXP) were not tested. |
+| HIL in `device` mode on real hardware (Phase 4) | **ran, green** on an ESP32-C6-DevKitC, two ways:<br>• Linux passthrough on a Raspberry Pi 4 (#21, #22)<br>• the Mac through a host-side RFC2217 serial bridge (#18, #19)<br>Docker Desktop USB/IP was tried first: it attached, but couldn't reset the chip into its ROM loader.<br>Also **ran, green** on an NXP FRDM-MCXA153 flashed through its MCU-Link (CMSIS-DAP) with pyocd, on the Pi (#23). Not tested: J-Link-flashed boards (nRF DKs). |
 | Scenarios 1–8 on Buildkite | ran (results below) |
 | Scenario 9, Test Engine | suites `zephyr-emu` and `zephyr-hil` created. **Upload not verified**: tokens not yet in `secrets.d` at the time of writing. |
 | GitHub Actions `ci.yml` in a private repo, hosted `ubuntu-24.04` runners | ran: cold, warm, scenarios 1, 2, 6, 7b, 8 |
@@ -31,7 +31,8 @@ Date: 2026-11-28. Every number here was measured in this POC unless marked other
 | Board build, warm, job total | 9–15 s | 2m 15s–3m 02s (build step itself 10–16 s) |
 | Emu shard, warm, job total | 10–13 s | 2m 38s–2m 51s (twister step 3–22 s) |
 | HIL job, warm (sim) | 7–9 s, test 1.3 s | 2m 13s, test step 4 s |
-| HIL job, real ESP32-C6, Pi passthrough | 50.6 s (#21), 57.7 s (#22). Flash command 6.2 s, of which the write is 2.4 s; serial attach to pass 0.8 s | not run: hosted runners can't reach the board, and there's no self-hosted runner |
+| HIL job, real FRDM-MCXA153, Pi passthrough (pyocd) | 70.4 s (#23, run alongside the ESP32-C6 job on the same Pi). Flash command to pass 14.7 s; pyocd erased 24,576 bytes and programmed 18,688 bytes at 11.6 kB/s | not run |
+| HIL job, real ESP32-C6, Pi passthrough | 50.6 s (#21), 57.7 s (#22), 73.8 s (#23, concurrent with the MCXA153 job). Flash command 6.2 s, of which the write is 2.4 s; serial attach to pass 0.8 s | not run: hosted runners can't reach the board, and there's no self-hosted runner |
 | HIL job, real ESP32-C6, Mac RFC2217 bridge | 75.5 s (#18), 75.7 s (#19). Flash command about 41 s, of which the write is 5.0 s; serial attach to pass about 27 s | not run |
 | ccache, nrf52840dk, warm | 123/123 hits | 123/123 hits (only with `CCACHE_IGNOREOPTIONS`) |
 | Queue wait, warm | up to 28 s (7 jobs on 2 build agents) | ~1–3 s to pick up a hosted runner |
@@ -75,6 +76,17 @@ Board: an ESP32-C6-DevKitC-1 on its CP2102N UART port (`10c4:ea60`). It ran on t
 - The rest of the 51–58 s job is setup and teardown, derived from the job and twister timestamps: about 24–28 s before twister starts flashing, and 15–27 s after the pass.
 - So the Mac bridge's extra cost was RFC2217 overhead, not the board: about 35 s on flashing and 26 s on the console.
 
+**Probe-flashed board: FRDM-MCXA153 on the same Pi (#23).**
+- The board's onboard MCU-Link (`1fc9:0143`, CMSIS-DAP v3) flashes over SWD with pyocd 0.46.1: the `pyocd` runner, `--target=mcxA153` from Zephyr's `board.cmake`, `--dev-id` set to the probe's serial.
+- The console is the MCU-Link's VCOM, `/dev/hil/frdm_mcxa153/serial`. Twister holds it as plain `serial:`, which is fine here because flashing goes over SWD, not the UART.
+- pyocd has no built-in MCXA153 target, so it needs NXP's CMSIS pack:
+  - `NXP.MCXA153_DFP.26.09.00`, 1.3 MB, is in the image (r5), pinned by checksum.
+  - The hardware map passes it with `runner_params: [--tool-opt=--pack=…]`.
+  - That avoids pyocd's pack index (about 150 MB) and an unpinned latest download.
+- Host access: one more udev rule gives this probe's USB node to `dialout`, plus a symlink rule for the VCOM. The container already runs with `--device /dev/bus/usb` and the `dialout` group.
+- Evidence (#23): pyocd "Erased 24576 bytes (3 sectors), programmed 18688 bytes (146 pages)… at 11.63 kB/s", then the Zephyr boot banner and `HIL READY`. 1 of 1 passed. The ESP32-C6 job passed at the same time on the same Pi.
+- Not tested: J-Link-flashed boards (nRF DKs, `--dev-id` via the J-Link runner), and LinkServer (NXP's own, proprietary tool).
+
 The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with the `esp32` runner (esptool 5.7.0); the test is the console harness.
 
 **USB/IP (Docker Desktop's documented route).** Three attempts, then abandoned:
@@ -91,7 +103,7 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
 - `reset-console.py` relays the console as `serial_pty`, and `flash_before: true` serializes the bridge's single connection.
 - No privileged container, no root, no USB in the container. The server performs the reset sequences on the host, so no modem-line timing crosses the network.
 - Evidence (#19, from `handler.log`): the ROM banner, Zephyr's simple boot with the image's compile time (`22:31:58`, built in the same build), then `HIL READY`. 1 of 1 test passed.
-- Scope: this covers UART-flashed boards. Boards flashed through a debug probe need device passthrough on a Linux host, which was not tested.
+- Scope: this covers UART-flashed boards. Boards flashed through a debug probe need device passthrough on a Linux host (below).
 
 **Timing.**
 - The HIL job holds the board's lock for about 76 s, against about 7 s in sim mode. Writing 143,808 bytes at 921,600 baud takes 5.0 s.
@@ -125,6 +137,8 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
 13. **`stat -f '%Lp'` first broke Linux hosts.** On GNU stat, `-f` means filesystem status and exits 0, so `agentctl` rejected a mode-600 token file. The environment hook would also have skipped every `secrets.d` file. GNU syntax is now tried first.
 14. **Twister holding the board's UART during esptool flashing** corrupts the ROM-loader exchange (#20). For UART-flashed boards, the hardware map uses `flash_before: true` and `reset-console.py` instead of `serial:`.
 15. **Device passthrough needs the `dialout` group** inside the container. The agent's UID alone can't open a `root:dialout 0660` tty. The generator now adds `additional-groups: [dialout]` whenever devices are passed through.
+16. **`ADD --chmod=0644` also set the directory it created to 0644**, which isn't traversable, so the pack was unreadable for non-root jobs. The permissions `RUN` now resets the directory to 0755 (r5).
+17. **pyocd pins `pylink-square<2`**, so adding it moved pylink from 2.1.0 to 1.7.0. Only the jlink runner uses it; not re-tested with J-Link.
 
 ## Comparison
 
@@ -156,7 +170,7 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
 
 - Buildkite pricing. Check the current per-user and hosted-agent pricing for your plan.
 - The operating cost of the agent hosts.
-- Real-hardware HIL on GitHub Actions, and probe-flashed boards on either platform.
+- Real-hardware HIL on GitHub Actions, and J-Link-flashed boards on either platform.
 
 ## POC-to-team changes
 
@@ -165,7 +179,7 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
    - Run the agent under systemd, not `agentctl`, and replace the agent's `docker` group membership with something narrower if the host is shared.
    - Pre-pull the image from a registry instead of `docker save`.
    - Still unvalidated:
-     - probe-flashed boards (J-Link or CMSIS-DAP through `/dev/bus/usb`)
+     - J-Link-flashed boards (CMSIS-DAP through `/dev/bus/usb` ran)
      - `pre-exit` cleanup
      - power cycling
    - About 45 s of each Pi HIL job is setup and teardown around 7 s of board time, mostly checkout, `west update` and artifact transfer. A slimmer HIL workspace is the next speed-up.
@@ -183,7 +197,7 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
 
 ## Open questions
 
-- Which boards does the team need under HIL? UART-flashed boards are proven on Linux and macOS hosts. Probe-flashed boards are the remaining gap.
+- Which boards does the team need under HIL? UART-flashed boards are proven on Linux and macOS hosts, and CMSIS-DAP-flashed boards (pyocd) on Linux. J-Link-flashed boards are the remaining gap.
 - Would the team accept self-hosted GitHub Actions runners? Comparing those against Buildkite agents is the like-for-like test this POC didn't run.
 - Buildkite plan and cost for the expected number of users and agents.
 - Do fork PRs need to run at all, or only after a maintainer applies a label?
