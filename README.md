@@ -1,10 +1,12 @@
-# Zephyr app CI on Buildkite: reference layout
+# Zephyr CI on Buildkite, with real-hardware tests
 
-A Zephyr application repo (west "T2" topology: this repo is both the manifest and the app) with emulation, build and hardware-in-the-loop (HIL) tiers on Buildkite, plus a GitHub Actions workflow that uses the same plan for comparison. Everything in this README was run end to end against a Buildkite org with local agents. See `POC-REPORT.md` for measurements and what was not exercised.
+A worked example of CI for a Zephyr application: emulation tests, per-board builds and hardware-in-the-loop (HIL) tests on real boards, driven by Buildkite with self-hosted agents. The same plan and scripts also run on GitHub Actions, for comparison.
 
-Pinned: Zephyr **v4.5.0**, Zephyr SDK **1.0.1**, buildkite-agent **4.13.0**, plugins `docker#v5.14.0`, `artifacts#v1.11.0`, `test-collector#v1.12.0`.
+Everything here ran end to end. [`POC-REPORT.md`](POC-REPORT.md) has the measurements, the comparison with GitHub Actions, and every problem found along the way.
 
-## How a build flows
+Tested with Zephyr **v4.5.0**, Zephyr SDK **1.0.1**, buildkite-agent **4.13.0**, and the plugins `docker#v5.14.0`, `artifacts#v1.11.0` and `test-collector#v1.12.0`. The hardware: an ESP32-C6-DevKitC, an NXP FRDM-MCXA153 and a Nordic nRF52840 DK on a Raspberry Pi 4.
+
+## What you'll build
 
 ```
 [fork gate]* ─> upload ─> plan ─> emu x3 shards ──┐
@@ -14,140 +16,295 @@ Pinned: Zephyr **v4.5.0**, Zephyr SDK **1.0.1**, buildkite-agent **4.13.0**, plu
   * Buildkite-side step, only for fork PRs
 ```
 
-1. **fork gate** (fork PRs only) is a `block` step defined in Buildkite, not in the repo (`.buildkite/bootstrap.yml`). It stops before *any* repo code runs on an agent.
-2. **plan** runs `generate.py`, diffs against the merge base, picks boards and tiers, and uploads the real pipeline as JSON.
-3. **emu** runs `twister` on `native_sim/native/64` and `qemu_x86` in N parallel shards (`--subset`).
-4. **build** compiles the app once per board. For boards with HIL it also builds the HIL tests (`twister --build-only`) and bundles them.
-5. **hil** waits for its build *and* for emulation, then runs `twister --test-only --device-testing` on the board's agent. Nothing is compiled on the rig.
-6. **report** posts per-board memory usage to the build page.
+1. **fork gate** (fork PRs only): a `block` step defined in Buildkite, not in the repo (`.buildkite/bootstrap.yml`). It stops the build before *any* repo code runs on an agent.
+2. **plan**: `generate.py` diffs the change against its merge base, picks boards and tiers, and uploads the real pipeline as JSON.
+3. **emu**: twister on `native_sim/native/64` and `qemu_x86`, in parallel shards (`--subset`).
+4. **build**: the app, once per board. For boards with HIL it also builds the HIL tests (`twister --build-only`) and bundles them.
+5. **hil**: waits for its build *and* for emulation, then runs `twister --test-only --device-testing` on the agent attached to that board. Nothing is compiled on the test host.
+6. **report**: per-board memory usage, posted to the build page.
 
-Plans: default branch and scheduled builds run everything. Docs-only changes run a no-op step. A change that only touches `boards/<x>*` builds (and HIL-tests) just that board. Any other file is treated as global.
+The plan scopes work to the change. Default-branch and scheduled builds run everything; docs-only changes run a no-op step; a change that only touches `boards/<x>*` builds and tests just that board. Any other file counts as global.
 
-## HIL modes
+On an 8-CPU Mac with warm caches, a full run takes about a minute. A real-board HIL job takes 51–73 s, of which about 3–7 s is flashing and testing.
 
-`boards.yml` sets `hil.mode` per board:
+## Before you start
 
-- **`device`**: flash and test the real board through a twister hardware map. Two ways to reach the board from the container:
-  - **Device passthrough** (Linux host; ran on a Raspberry Pi 4 for `esp32c6_devkitc` over its UART, `frdm_mcxa153` through its MCU-Link with pyocd, and `nrf52840dk` through its J-Link OB with OpenOCD): the probe and a stable `/dev/hil/<board>/serial` from the udev rules. This is the default `devices` list in `boards.yml`. The container also gets the `dialout` group.
-  - **RFC2217 serial bridge** (any host, used on the POC Mac for `esp32c6_devkitc`): `agent/hil-serial-bridge` runs esptool's RFC2217 server on the host, bound to 127.0.0.1. The hardware map's `id` is `rfc2217://host.docker.internal:2217?ign_set_control`, which twister passes to the esp32 runner as `--esp-device`. Its `serial_pty` is `.buildkite/scripts/hil/reset-console.py`. The board sets `devices: []`. This works for boards flashed over their UART (Espressif). Boards that need a debug probe (J-Link, CMSIS-DAP) still need passthrough.
-  - Docker Desktop's USB/IP support attached the ESP32-C6's CP2102N as `/dev/ttyUSB0` in the VM. Serial data worked, but esptool's DTR/RTS reset into the ROM loader failed every time, while the same probe works natively on macOS. It also needs a privileged helper container, so the POC doesn't use it.
-- **`sim`**: same queue, same bundle handoff, same lock, same `--device-testing` code path, but the "board" is QEMU. The build step records Zephyr's own QEMU command for the image (`sim-run.sh`). A no-op `--flash-command` stages it, and `--device-serial-pty` boots it.
+- Docker (Docker Desktop on macOS works).
+- Python 3.
+- buildkite-agent 4.13 or later (`brew install buildkite/buildkite/buildkite-agent@4` on macOS, or the release binary on Linux).
+- A Buildkite account.
+- For real-hardware tests: a Linux machine with Docker that the boards plug into (a Raspberry Pi 4 works), root on it once for udev rules, and the boards.
 
-> **`sim` mode validates CI plumbing, not hardware.** It shows that jobs reach the right agent, the bundle arrives intact, the lock serializes, results are reported and retries behave. It says nothing about flashing, probes, USB, serial or timing on real silicon.
+Nothing on your workstation needs root.
 
-## Layout
+## Step 1: Fork and look at the plan
 
-```
-.buildkite/
-  bootstrap.yml       the pipeline's Buildkite-side steps (fork gate + upload); apply with ci/poc/bkapi.py set-steps
-  pipeline.yml        repo bootstrap: the plan step
-  generate.py         dynamic pipeline generator (also --format=gha for GitHub Actions)
-  boards.yml          boards, path scoping, HIL mapping and mode, emulation shards
-  ci-image            pinned CI image tag
-  scripts/            plan, build, twister-emu, hil, annotate, lib.sh; sim/ = QEMU stand-in for a board;
-                      hil/reset-console.py = console relay for bridged boards
-.github/workflows/ci.yml   same plan and scripts on GitHub Actions
-agent/
-  agentctl            install/start/stop/kill/status/logs for local agents, no root
-  hil-serial-bridge   host-side RFC2217 bridge for a UART-flashed board (loopback only)
-  config/             agent config templates (common + build/hil)
-  hooks/              environment, pre-command (power-cycle), pre-exit (release probe/serial)
-  *.example           udev rules, hardware map, power-cycle script for device-mode hosts
-ci/image/             CI image: Dockerfile, pinned Python deps, build script
-ci/poc/bkapi.py       create, wait for and time builds via the REST API
-west.yml, CMakeLists.txt, prj.conf, src/     minimal app
-tests/emu/smoke       ztest on native_sim/native/64 and qemu_x86
-tests/hil/console     console-harness test on real boards (esp32c6, frdm_mcxa153, nrf52840dk ran;
-                      qemu_cortex_m3 in sim mode)
-```
+Fork this repo, or copy it into your own, and clone it. It's a west "T2" workspace: this repo is both the manifest (`west.yml`) and the application.
 
-## Run it locally (macOS or Linux, no root)
-
-Prerequisites: Docker, Python 3, buildkite-agent 4.13+ (`brew install buildkite/buildkite/buildkite-agent@4`).
-
-1. **CI image**: `ci/image/build.sh` builds `zephyr-app-ci:<tag from .buildkite/ci-image>` on `ghcr.io/embeddedcontainers/zephyr`. The current tag (r6) took 115 s on the POC Mac and is 4.6 GB unpacked (arm, x86_64 and RISC-V toolchains, flashing tools).
-2. **Buildkite org**, in a cluster:
-   - Self-hosted queues `build` and `hil`.
-   - An agent token limited to those queues.
-   - A pipeline whose repository is this checkout's `file://` URL. Its steps are `.buildkite/bootstrap.yml`. Every step must name a queue, or it goes to the cluster's default queue (hosted, in a new org).
-3. **Token file**: put the token in `~/.config/zephyr-ci/agent.env` (mode 600):
-   ```
-   BUILDKITE_AGENT_TOKEN=...
-   BUILDKITE_ORGANIZATION_SLUG=...
-   BUILDKITE_API_TOKEN=...        # optional: only for ci/poc/bkapi.py; never passed to agents
-   ```
-4. **Agents**: `agent/agentctl install && agent/agentctl start`. This runs `build` (spawn 2) and `hil-simboard` (spawn 1) under `~/.zephyr-ci`. Hooks are copied into `hooks-path`; repo hooks are disabled.
-5. **Test Engine** (optional): put the suite tokens in `~/.zephyr-ci/secrets.d/test-engine.env` (mode 600) as `BK_TEST_ENGINE_TOKEN_EMU` and `BK_TEST_ENGINE_TOKEN_HIL`. Without them, the collector plugin is left out of the pipeline.
-
-Try the planner without Buildkite:
+The planner runs without Buildkite:
 
 ```sh
+python3 -m pip install 'PyYAML>=6,<7'     # or use ~/.zephyr-ci/venv after step 4
 python3 .buildkite/generate.py | jq '.steps[] | {key, label, depends_on}'
 PLAN_CHANGED_FILES="boards/qemu_cortex_m3_ti_lm3s6965.overlay" python3 .buildkite/generate.py | jq '.steps[].key'
 PLAN_CHANGED_FILES="README.md" python3 .buildkite/generate.py --format=gha
 ```
 
-## Device-mode HIL host
+The first prints the full pipeline. The second shows a board-scoped plan: one build and one HIL job, no emulation. The third shows a docs-only plan, in the format GitHub Actions uses.
 
-**Linux, device passthrough** (what runs the ESP32-C6, FRDM-MCXA153 and nRF52840 DK on the Raspberry Pi 4):
+Boards, path rules, HIL settings and emulation shards all live in [`.buildkite/boards.yml`](.buildkite/boards.yml). Add a board there, never in pipeline YAML.
 
-- **Packages** (root): Docker and git. Add the agent user to the `docker` group, which is root-equivalent.
-- **Agent binary**: buildkite-agent in `$HOME` (no root).
-- **Code**:
-  - The repo must be readable from the host.
-  - The POC uses a read-only deploy key, plus `git config --global url."git@github.com:<org>/<repo>.git".insteadOf "file:///…"` because the pipeline points at the Mac's `file://` checkout.
-  - With a real Git host, just use the pipeline URL.
-- **Agents**: one per board, tagged `queue=hil,board=<agent_board>`, `spawn=1`. On the Pi: `ZCI_HIL_BOARDS="esp32c6 frdm_mcxa153 nrf52840dk" ZCI_REPO_REGEX='^<pipeline repo URL>/?$' agent/agentctl install`, then `agentctl start hil-<board>` for each. `agentctl` doesn't survive a reboot; use systemd for a real host.
-- **udev rules** (`agent/99-hil.rules.example`, root) give each board a stable `/dev/hil/<board>/serial`, and give libusb probes' USB nodes to `dialout`.
-- **Hardware map**: `~/.zephyr-ci/hil/hwmap.yml`, one entry per board (`agent/hwmap.example.yml`; start from `west twister --generate-hardware-map`). Platforms must be fully qualified (`nrf52840dk/nrf52840`).
-- **Test Engine**: the HIL suite token in the host's own `~/.zephyr-ci/secrets.d/test-engine.env`. The plan decides from the build agent's environment whether to add the collector, so a HIL host without the token fails its jobs.
-- **Probe-flashed boards** (pyocd over CMSIS-DAP, e.g. FRDM-MCXA153):
-  - A udev rule gives the probe's USB node to `dialout` (`agent/99-hil.rules.example`).
-  - The hardware map's `id` is the probe serial.
-  - If pyocd has no built-in target, add `runner_params: [--tool-opt=--pack=/opt/cmsis-packs/<pack>]`. The image ships the MCXA153 pack; add others to `ci/image/Dockerfile`.
-- **J-Link-flashed boards** (OpenOCD, e.g. nRF52840 DK; no SEGGER software):
-  - A udev rule gives the J-Link's USB node to `dialout`, as for CMSIS-DAP probes.
-  - The hardware map uses `runner: openocd` with `--openocd=/usr/bin/openocd` (Debian's build in the image) and `--cmd-pre-init=adapter serial <serial>` in `runner_params`. Quote the `id`: J-Link serials have leading zeros.
-  - The SDK's own OpenOCD can't see current J-Link OB probes (USB PID 0x1024, libjaylink 0.3.1), so don't drop the `--openocd` override.
-- **Power**: with three bus-powered boards, the Pi 4 logged under-voltage during HIL jobs. Two flashes timed out once when three jobs ran at once (#24); the same three passed together in #26. Use the official 5.1 V/3 A supply and a powered USB hub.
-- **UART-flashed boards** (Espressif): in the hardware map, use `serial_pty` with `reset-console.py` and `flash_before: true`, not `serial:` (see `agent/hwmap.example.yml`). Twister holding the tty during flashing breaks esptool.
-- **Power cycling** (optional): `~/.zephyr-ci/hil/power-cycle.sh` for your power-control hardware (`agent/power-cycle.example.sh`). Without it, the pre-command hook logs that it isn't power-cycling.
-- **Enable the board** in `boards.yml` (remove `enabled: false`).
+## Step 2: Build the CI image
 
-**Any host, Espressif board over the RFC2217 bridge** (what ran on the POC Mac):
+```sh
+ci/image/build.sh
+```
+
+This builds `zephyr-app-ci:<tag>` for your machine's architecture, where the tag is the one in `.buildkite/ci-image`. It starts from `ghcr.io/embeddedcontainers/zephyr` (pinned by digest) and adds:
+
+- the arm, x86_64 and RISC-V toolchains;
+- ccache 4.14, because Zephyr v4.5 silently ignores ccache older than 4.12;
+- esptool and pyocd, plus the CMSIS pack for the MCXA153;
+- Debian's OpenOCD, which can talk to current J-Link OB probes (the SDK's can't; see "Board recipes" below).
+
+It took about two minutes on the test Mac and is 4.6 GB unpacked. Python dependencies are pinned in `ci/image/constraints.txt`; `ci/image/build.sh --lock` regenerates them when you bump Zephyr.
+
+Every host that runs jobs needs this image. For a team, push it to a registry and pin it by digest. For a single machine, `docker save zephyr-app-ci:<tag> | gzip -1 | ssh host 'gunzip | docker load'` works, but took 3–11 minutes to a Raspberry Pi.
+
+## Step 3: Set up Buildkite
+
+In your Buildkite organization:
+
+1. **Cluster and queues.** In a cluster, create two self-hosted queues: `build` and `hil`.
+2. **Agent token.** Create an agent token for that cluster.
+3. **Pipeline.** Create a pipeline whose repository is your fork's URL. Name it `zephyr-buildkite-ref`, or set `ZCI_PIPELINE` for the helper script below.
+4. **Pipeline steps.** The steps defined in Buildkite (not in the repo) are versioned in `.buildkite/bootstrap.yml`: the fork gate plus the upload step. Paste that file into Pipeline Settings → Steps, or apply it with the API helper:
+
+   ```sh
+   ci/poc/bkapi.py set-steps .buildkite/bootstrap.yml
+   ```
+
+   Every step must name a queue. A step without one goes to the cluster's default queue, which in a new organization is a hosted queue.
+
+5. **Token file.** Put the tokens in `~/.config/zephyr-ci/agent.env`, mode 600:
+
+   ```
+   BUILDKITE_AGENT_TOKEN=...
+   BUILDKITE_ORGANIZATION_SLUG=...
+   BUILDKITE_API_TOKEN=...        # optional: only for ci/poc/bkapi.py; never given to agents
+   ```
+
+## Step 4: Start the agents
+
+```sh
+ZCI_REPO_REGEX='^https://github\.com/<you>/zephyr-buildkite-ref(\.git)?$' agent/agentctl install
+agent/agentctl start
+agent/agentctl status
+```
+
+`install` creates `~/.zephyr-ci` with a Python venv, the agent hooks and one config per agent. `start` runs two `build` agents (`ZCI_BUILD_SPAWN`) and one `hil` agent tagged `board=simboard`, as your user. `ZCI_REPO_REGEX` must match the pipeline's repository URL. Without it, agents accept only this checkout's `file://` URL, which is handy for local-only experiments.
+
+The agents are locked down: repo hooks are disabled, and only the allowed repository and three pinned plugins are accepted. See "Agent hardening" below.
+
+`agentctl` is fine for trying this out, but it doesn't survive a reboot. Use systemd or launchd for a host you rely on.
+
+## Step 5: Run your first build
+
+Push a commit, or press "New Build" in Buildkite, or:
+
+```sh
+ci/poc/bkapi.py create --branch main --commit "$(git rev-parse HEAD)"
+ci/poc/bkapi.py wait <number>
+```
+
+Expect the following:
+- **First build:** about 2 minutes. Most of it is the first `west update` into a fresh workspace volume.
+- **Later builds:** about a minute. The west workspace and ccache persist in Docker volumes.
+- **Board-scoped change:** about 30 s.
+
+The `hil qemu_cortex_m3/ti_lm3s6965` job runs in **sim mode**. It goes through the `hil` queue, the bundle handoff, the per-board lock and twister's device-testing path, but the "board" is QEMU. That proves the CI plumbing before you touch hardware. It says nothing about flashing, probes or serial on real silicon.
+
+Things to try next:
+- Change only `README.md`: the build runs one no-op step.
+- Change only a file in `boards/`: just that board builds and tests.
+- Start two builds at once: the second HIL job waits for the first, even with a free agent, because of the board's lock.
+- Make a test fail: the build fails, isn't retried, and HIL is skipped.
+
+## Step 6: Add a board
+
+Add it to `.buildkite/boards.yml`:
+
+```yaml
+boards:
+  my_board/my_soc:
+    paths: ["boards/my_board*"]          # changes here build only this board
+    hil: {agent_board: my_board, mode: device}
+```
+
+- No `hil:` key means build-only.
+- `enabled: false` keeps the mapping but schedules no HIL job, for when no test host is online.
+- `flaky: true` makes the HIL job soft-fail. It shows as failed but doesn't fail the build or leave a red check.
+- Add the board to `platform_allow` in `tests/hil/console/testcase.yaml`.
+- If it needs another west module (HAL), add that module to the `name-allowlist` in `west.yml`. This changes the workspace volume's name, so the next build does one cold `west update`.
+
+## Step 7: Real hardware on a Linux host
+
+This is how three boards ran on a Raspberry Pi 4 with Debian 13. Containers are not privileged: each job gets just the board's USB probe and serial port.
+
+### 7.1 Host setup (once)
+
+1. **Packages** (root): Docker and git. Add the agent's user to the `docker` group, which is root-equivalent on that host.
+2. **Agent binary**: buildkite-agent in `$HOME`; no root needed. Check its SHA-256 against the release.
+3. **CI image**: load it (step 2).
+4. **Repository**: clone your fork. If the repo is private, use a read-only deploy key.
+
+### 7.2 udev rules (root, once per board)
+
+Give each board a stable name and let the container user open its devices. Find the serial numbers with `udevadm info -a -n /dev/ttyACM0 | grep serial` and `lsusb -v`. Adapt [`agent/99-hil.rules.example`](agent/99-hil.rules.example), install it as `/etc/udev/rules.d/99-hil.rules`, then run `udevadm control --reload && udevadm trigger`.
+
+- The **serial port** gets a symlink, `/dev/hil/<agent_board>/serial`.
+- A **debug probe driven over libusb** (CMSIS-DAP, J-Link) also needs its USB node given to `dialout`.
+
+Jobs run as the agent's UID with the `dialout` group added. Its group ID must be the same on the host and in the image; it's 20 on Debian, Ubuntu and Raspberry Pi OS.
+
+### 7.3 Hardware map
+
+Create `~/.zephyr-ci/hil/hwmap.yml`, one entry per board. Start from `west twister --generate-hardware-map`, then adapt it with the recipes below; [`agent/hwmap.example.yml`](agent/hwmap.example.yml) has all three. Platform names must be fully qualified (`nrf52840dk/nrf52840`).
+
+### 7.4 Agents
+
+One agent per board, tagged `queue=hil,board=<agent_board>`:
+
+```sh
+ZCI_HIL_BOARDS="esp32c6 frdm_mcxa153 nrf52840dk" \
+ZCI_REPO_REGEX='^https://github\.com/<you>/zephyr-buildkite-ref(\.git)?$' \
+agent/agentctl install
+for b in esp32c6 frdm_mcxa153 nrf52840dk; do agent/agentctl start hil-$b; done
+```
+
+Make sure `buildkite-agent` is on `PATH` for `agentctl`. If it isn't, the agent fails to start, and its jobs wait in the queue without an error.
+
+### 7.5 Board recipes
+
+By default a device-mode job gets `--device /dev/bus/usb --device /dev/hil/<agent_board>/serial`. Override that with `devices:` in `boards.yml`.
+
+**UART-flashed (Espressif, e.g. ESP32-C6 with esptool)**
+- `runner: esp32`, with `id` set to the serial path. Twister passes it to the runner as `--esp-device`.
+- Use `serial_pty` with `.buildkite/scripts/hil/reset-console.py` and `flash_before: true`, not `serial:`. If twister holds the port while esptool flashes, the ROM loader handshake breaks ("Unexpected response: b'HAI'").
+
+**CMSIS-DAP probe (e.g. FRDM-MCXA153 with pyocd)**
+- `runner: pyocd`, with `id` set to the probe's USB serial. Twister passes it as `--dev-id`.
+- If pyocd has no built-in target for the chip, add `runner_params: [--tool-opt=--pack=/opt/cmsis-packs/<pack>]`. The image ships the MCXA153 pack, pinned by checksum. Add others in `ci/image/Dockerfile`.
+- The console is the probe's VCOM, as plain `serial:`.
+
+**J-Link OB (e.g. nRF52840 DK with OpenOCD; no SEGGER software)**
+- `runner: openocd`, with `runner_params: [--openocd=/usr/bin/openocd, "--cmd-pre-init=adapter serial <serial>"]`.
+- Quote the `id`: J-Link serials have leading zeros.
+- `/usr/bin/openocd` is Debian's build, linked against libjaylink 0.4.0. The SDK's OpenOCD bundles libjaylink 0.3.1, which doesn't know the J-Link OB's USB product ID 0x1024 and reports "No J-Link device found".
+- The openocd runner passes `--dev-id` only to board scripts, and the generic nRF5 setup ignores it, hence the explicit `adapter serial`.
+
+**Power.** Three bus-powered boards on a Pi 4 caused under-voltage warnings, and once two flashes timed out when all three jobs ran together. Use the official 5.1 V/3 A supply and a powered USB hub.
+
+**Power cycling** (optional): put a script at `~/.zephyr-ci/hil/power-cycle.sh` for your switchable hub or relay (see `agent/power-cycle.example.sh`). The pre-command hook runs it before every device-mode job. Without it, the hook logs that it isn't power-cycling. This wasn't tested with real power hardware.
+
+### 7.6 No Linux host? The RFC2217 bridge (Espressif only)
+
+Docker Desktop on macOS can't pass USB devices through. Its USB/IP route attached the ESP32-C6 but couldn't reset it into the ROM loader. For UART-flashed boards, a host-side serial bridge works instead:
 
 1. `~/.zephyr-ci/venv/bin/python3 -m pip install 'esptool>=5,<6'`
-2. Run `agent/hil-serial-bridge /dev/cu.usbserial-XXXX 2217` and keep it running. It listens on loopback only, has no authentication, and serves one connection at a time.
-3. Add the board's entry from `agent/hwmap.example.yml` to `~/.zephyr-ci/hil/hwmap.yml`.
-4. Start the agent: `ZCI_HIL_BOARDS="simboard esp32c6" agent/agentctl install && agent/agentctl start hil-esp32c6`.
+2. `agent/hil-serial-bridge /dev/cu.usbserial-XXXX 2217`, kept running. It listens on loopback only, has no authentication and serves one connection at a time.
+3. In `boards.yml`, set `devices: []` for that board. In the hardware map, use the `rfc2217://host.docker.internal:2217?ign_set_control` entry from `agent/hwmap.example.yml`.
+4. `ZCI_HIL_BOARDS="simboard esp32c6" agent/agentctl install && agent/agentctl start hil-esp32c6`
 
-On GitHub Actions a device-mode board runs only if its `agent_board` is listed in the repo variable `ZCI_DEVICE_HIL_RUNNERS`, with a matching `[self-hosted, hil, <agent_board>]` runner. Otherwise the plan drops it. The runner goes on the same Linux HIL host (Docker, udev rules, `~/.zephyr-ci/hil/hwmap.yml`), and the job runs `hil.sh` in the CI container exactly as Buildkite does; this ran for the nRF52840 DK. Don't let Buildkite and GitHub Actions drive the same board: their locks don't see each other.
+It's slower than passthrough: about 76 s per job against 51–58 s. Boards flashed through a debug probe still need a Linux host.
 
-## Design choices worth knowing
+## Step 8: Test Engine (optional)
+
+1. In Buildkite, create two Test Engine suites, for example `zephyr-emu` and `zephyr-hil`.
+2. Copy each suite's token. Before the first results arrive, it's at the top right of the suite's setup page, labelled "Test Suite API Token".
+3. On the build host, put both in `~/.zephyr-ci/secrets.d/test-engine.env`, mode 600:
+   ```
+   BK_TEST_ENGINE_TOKEN_EMU=...
+   BK_TEST_ENGINE_TOKEN_HIL=...
+   ```
+4. Every HIL host needs `BK_TEST_ENGINE_TOKEN_HIL` in its own copy of that file.
+
+The plan adds the test-collector plugin only when the token is present in its environment. The collector fails a job when its token is missing on that agent, and when no report file matches. Emulation shards are allowed to upload nothing, because an empty `--subset` writes no report. HIL jobs must produce one.
+
+## Step 9: The same pipeline on GitHub Actions
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs the same plan (`generate.py --format=gha`) and scripts:
+- Emulation, builds and sim-mode HIL run on hosted `ubuntu-24.04` runners with `action-zephyr-setup`.
+- A device-mode board runs only if its `agent_board` is listed in the repository variable `ZCI_DEVICE_HIL_RUNNERS`. It needs a self-hosted runner labelled `[self-hosted, hil, <agent_board>]` on the HIL host, set up as in step 7.
+- That job runs `hil.sh` in the same container, with the same workspace volume, devices and hardware map as Buildkite.
+
+Measured on the Pi with the nRF52840 DK, the self-hosted runner took 64–80 s per job against Buildkite's 66–73 s. Hosted runners are much slower for build and emulation: about 2 minutes of setup per job.
+
+Two cautions:
+- Don't let Buildkite and GitHub Actions drive the same board. Each platform's lock serializes only its own jobs.
+- GitHub recommends against self-hosted runners on public repositories, because fork PRs can run code on them.
+
+## Reference
+
+### Layout
+
+```
+.buildkite/
+  bootstrap.yml       the pipeline's Buildkite-side steps (fork gate + upload)
+  pipeline.yml        repo bootstrap: the plan step
+  generate.py         dynamic pipeline generator (also --format=gha for GitHub Actions)
+  boards.yml          boards, path scoping, HIL mapping and mode, emulation shards
+  ci-image            pinned CI image tag
+  scripts/            plan, build, twister-emu, hil, annotate, lib.sh; sim/ = QEMU stand-in for a board;
+                      hil/reset-console.py = console relay for UART-flashed boards
+.github/workflows/ci.yml   same plan and scripts on GitHub Actions
+agent/
+  agentctl            install/start/stop/kill/status/logs for agents, no root
+  hil-serial-bridge   host-side RFC2217 bridge for a UART-flashed board (loopback only)
+  config/             agent config templates (common + build/hil)
+  hooks/              environment, pre-command (power-cycle), pre-exit (release probe/serial)
+  *.example           udev rules, hardware map, power-cycle script for HIL hosts
+ci/image/             CI image: Dockerfile, pinned Python deps, build script
+ci/poc/bkapi.py       create, wait for and time builds via the REST API
+west.yml, CMakeLists.txt, prj.conf, src/     minimal app
+tests/emu/smoke       ztest on native_sim/native/64 and qemu_x86
+tests/hil/console     console-harness test for real boards (and qemu_cortex_m3 in sim mode)
+```
+
+### Design choices
 
 - **Caches are Docker named volumes.** Nothing needs root, and nothing lives on a slow macOS bind mount.
-  - The west workspace volume (`zci-ws-<west.yml hash>`) is keyed by manifest, so a Zephyr bump gets a fresh workspace. Old volumes need pruning; each is about 1.8 GB.
+  - The west workspace volume (`zci-ws-<hash of west.yml>`) is keyed by manifest, so a Zephyr bump gets a fresh workspace. Old volumes need pruning; each is about 1.8 GB.
   - `flock` serializes `west update` across concurrent containers.
-  - ccache is one shared volume. `build.sh` reports per-job hits via a ccache stats log, because `ccache -s` is cumulative.
-- **ccache ≥ 4.12.** Zephyr v4.5 silently ignores older ccache unless `CCACHE_IGNOREOPTIONS` is set. The image ships ccache 4.14; the GitHub Actions workflow sets the variable.
+  - ccache is one shared volume. `build.sh` reports per-job hits, because `ccache -s` is cumulative.
 - **Files stay yours.** Containers run as the agent's UID (`propagate-uid-gid`), so `git clean` works with no chown step.
-- **Hardware lock.** `concurrency: 1` with group `<org>/hil-<board>`, shared across pipelines on purpose. Buildkite sets `runnable_at` when the lock is acquired, so lock waits don't show in the job's wait time.
-- **Retries are for infrastructure only.** Automatic retry on `exit_status: -1` (agent lost) and `signal_reason: agent_stop`, never on test failures. Buildkite needed about 2.5–3.5 min to declare a SIGKILLed agent lost.
-- **Flaky boards.** `flaky: true` makes the HIL step `soft_fail`.
-- **Fork PRs.** Gated in `.buildkite/bootstrap.yml` with `blocked_state: running`. Two reasons:
+- **Hardware lock.** Each HIL step has `concurrency: 1` with group `<org>/hil-<board>`, shared across pipelines on purpose. Lock waits don't show in Buildkite's job wait time, because Buildkite sets `runnable_at` when the lock is acquired.
+- **Retries are for infrastructure only.** Automatic retry on `exit_status: -1` (agent lost) and `signal_reason: agent_stop`, never on test failures. Buildkite took about 2.5–3.5 minutes to declare a killed agent lost.
+- **Fork PRs** are gated in `.buildkite/bootstrap.yml` with `blocked_state: running`.
   - A gate generated by `plan` would come from the fork's own code, after that code already ran.
   - The default `blocked_state: passed` reports an unapproved fork PR as green.
-
-  Better still: don't build forks on HIL hosts at all, and send them to ephemeral agents.
+  - Better still, don't build forks on HIL hosts at all.
 - **Agent hardening.**
   - `no-local-hooks=true`, plus `allowed-repositories` and `allowed-plugins` regexes.
   - `no-local-hooks` silently turns plugins **off** unless `no-plugins=false` is set explicitly, so it is set.
-  - Plugin allowlist entries match the normalized source (`github.com/buildkite-plugins/docker-buildkite-plugin#v…`), not `docker#`.
-- **Test Engine.** The collector's `pre-exit` hook fails the job when its token variable is unset, and when no report file matches. `generate.py` only adds the plugin when the token is present, and lets emulation shards upload nothing (an empty `--subset` writes no report). HIL jobs must produce a report.
+  - Plugin allowlist entries must match the normalized source (`github.com/buildkite-plugins/docker-buildkite-plugin#v…`), not `docker#`.
+- **Sim-mode HIL** uses twister's device-testing path with QEMU as the board. The build step records Zephyr's own QEMU command (`sim-run.sh`), a no-op `--flash-command` stages it, and `--device-serial-pty` boots it. Plain QEMU in twister would rebuild on the test host.
 
-## Extensions
+### Gotchas found along the way
 
-- Size deltas against the default branch in `annotate.sh` (download the last main build's `build.log` artifacts).
-- Selection by Kconfig or module changes (`west list` plus `git diff` on `west.yml`) instead of path rules.
-- Autoscaled `build` agents (Elastic CI Stack or Buildkite hosted agents), with HIL hosts staying on bare metal.
-- SEGGER's `jlink` runner (licensed J-Link software). J-Link boards ran through OpenOCD instead; the RFC2217 bridge covers only UART-flashed boards.
+[`POC-REPORT.md`](POC-REPORT.md#problems-found-in-the-reference-design-all-fixed-and-committed) lists 19 problems found while getting this to run, all fixed in this repo. The ones most likely to bite elsewhere:
+- Zephyr v4.5 silently ignores ccache older than 4.12 (problem 6).
+- `no-local-hooks` disables plugins (problem 2).
+- Twister holding a UART during esptool flashing (problem 14).
+- The SDK's OpenOCD can't see current J-Link OB probes (problem 18).
+
+### Not covered
+
+- SEGGER's own tools: the `jlink` runner, nrfutil and RTT. J-Link boards ran through OpenOCD instead.
+- Power cycling with real hardware, scheduled builds, and fork PRs on GitHub Actions.
+- Autoscaled build agents (Elastic CI Stack or Buildkite hosted agents), with HIL hosts staying on bare metal.
+- Size deltas against the default branch, and selection by Kconfig or module changes instead of path rules.
+
+## License
+
+Apache License 2.0; see [LICENSE](LICENSE).
