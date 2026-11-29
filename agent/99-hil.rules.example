@@ -4,3 +4,7 @@
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1366", ATTRS{serial}=="000683123456", SYMLINK+="hil/nrf52840dk/serial"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="0d28", ATTRS{serial}=="0240000012345678", SYMLINK+="hil/frdm_k64f/serial"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea60", ATTRS{serial}=="d2579f394659ed119ad3b9301d62bc44", SYMLINK+="hil/esp32c6/serial"
+# Probes driven over libusb (pyocd, CMSIS-DAP v2): the container runs as the agent
+# UID plus dialout, so give the USB device node to dialout. Serial is the probe's.
+SUBSYSTEM=="usb", ATTR{idVendor}=="1fc9", ATTR{idProduct}=="0143", ATTR{serial}=="OA4TWXYSPZLUW", GROUP="dialout", MODE="0660"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1fc9", ATTRS{serial}=="OA4TWXYSPZLUW", SYMLINK+="hil/frdm_mcxa153/serial"

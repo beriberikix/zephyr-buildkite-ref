@@ -48,6 +48,12 @@ boards:
     paths: ["boards/esp32c6_devkitc*"]
     hil: {agent_board: esp32c6, mode: device}
 
+  # Real board on the Raspberry Pi 4: flashed through its MCU-Link (CMSIS-DAP)
+  # with pyocd over /dev/bus/usb; console on the MCU-Link VCOM.
+  frdm_mcxa153/mcxa153:
+    paths: ["boards/frdm_mcxa153*"]
+    hil: {agent_board: frdm_mcxa153, mode: device}
+
   # Needs no hardware: exercises build -> bundle -> HIL queue -> lock end to end.
   # Fully qualified: in sim mode twister registers the pseudo-device under the -p
   # value verbatim, and it must equal the instance's platform name.

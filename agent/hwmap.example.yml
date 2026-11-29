@@ -8,6 +8,18 @@
   runner: jlink
   serial: /dev/hil/nrf52840dk/serial
 
+# Probe-flashed board on a Linux host: pyocd over the MCU-Link's CMSIS-DAP.
+# id is the probe's USB serial (twister passes it as --dev-id). The device pack is
+# baked into the CI image; pyocd gets it through the runner's --tool-opt.
+- connected: true
+  id: OA4TWXYSPZLUW
+  platform: frdm_mcxa153/mcxa153
+  product: MCU-LINK FRDM-MCXA153 (r0E7) CMSIS-DAP V3.128
+  runner: pyocd
+  runner_params:
+    - --tool-opt=--pack=/opt/cmsis-packs/NXP.MCXA153_DFP.26.09.00.pack
+  serial: /dev/hil/frdm_mcxa153/serial
+
 # Espressif board on a Linux host, serial passed into the container. The esp32
 # runner flashes over the same UART (id becomes --esp-device).
 - connected: true

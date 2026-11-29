@@ -9,5 +9,6 @@ tests:
       - nrf52840dk/nrf52840
       - frdm_k64f
       - esp32c6_devkitc/esp32c6/hpcore
+      - frdm_mcxa153/mcxa153
       - qemu_cortex_m3      # HIL_MODE=sim target
     tags: hil
