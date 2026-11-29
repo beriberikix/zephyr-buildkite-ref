@@ -56,7 +56,7 @@ cmd_install() {
 load_token() {
   if [[ -z "${BUILDKITE_AGENT_TOKEN:-}" ]]; then
     [[ -r "$ZCI_TOKEN_FILE" ]] || { echo "no BUILDKITE_AGENT_TOKEN and no $ZCI_TOKEN_FILE" >&2; exit 1; }
-    local perms; perms="$(stat -f '%Lp' "$ZCI_TOKEN_FILE" 2>/dev/null || stat -c '%a' "$ZCI_TOKEN_FILE")"
+    local perms; perms="$(stat -c '%a' "$ZCI_TOKEN_FILE" 2>/dev/null || stat -f '%Lp' "$ZCI_TOKEN_FILE")"
     [[ "$perms" == 600 || "$perms" == 400 ]] || { echo "$ZCI_TOKEN_FILE must be mode 600 (is $perms)" >&2; exit 1; }
     set -a; . "$ZCI_TOKEN_FILE"; set +a
   fi

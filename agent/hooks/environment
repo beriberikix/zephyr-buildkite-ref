@@ -22,7 +22,7 @@ fi
 # Secrets: only load files that are private to this user; never echo values.
 shopt -s nullglob
 for f in "$ZCI_HOME"/secrets.d/*.env; do
-  perms="$(stat -f '%Lp' "$f" 2>/dev/null || stat -c '%a' "$f")"
+  perms="$(stat -c '%a' "$f" 2>/dev/null || stat -f '%Lp' "$f")"
   if [[ "$perms" != "600" && "$perms" != "400" ]]; then
     echo "skipping $f: mode $perms, expected 600" >&2
     continue
