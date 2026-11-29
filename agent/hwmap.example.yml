@@ -8,6 +8,15 @@
   runner: jlink
   serial: /dev/hil/nrf52840dk/serial
 
+# Espressif board on a Linux host, serial passed into the container. The esp32
+# runner flashes over the same UART (id becomes --esp-device).
+- connected: true
+  id: /dev/hil/esp32c6/serial
+  platform: esp32c6_devkitc/esp32c6/hpcore
+  product: CP2102N USB to UART Bridge Controller
+  runner: esp32
+  serial: /dev/hil/esp32c6/serial
+
 # A board reached through agent/hil-serial-bridge (RFC2217) instead of a device
 # passed into the container: Espressif boards on a Docker Desktop host. `id` is
 # handed to the esp32 runner as --esp-device; flash_before keeps flashing and the

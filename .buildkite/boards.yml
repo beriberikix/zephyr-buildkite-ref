@@ -40,13 +40,13 @@ boards:
     paths: ["boards/nrf54l15dk_nrf54l15_cpuapp*"]
     # no `hil:` key => build-only until a rig exists
 
-  # Real board on the POC Mac. Docker Desktop can't hand this CP2102N to a
-  # container reliably (USB/IP attaches, but auto-reset into the ROM loader fails),
-  # so the host runs agent/hil-serial-bridge and the hardware map points twister
-  # at rfc2217://host.docker.internal. Flashing and console are real; see README.
+  # Real board on a Raspberry Pi 4 HIL host: default device passthrough of
+  # /dev/hil/esp32c6/serial (udev rule). On a Docker Desktop host instead, run
+  # agent/hil-serial-bridge, set `devices: []` and use the rfc2217:// hardware-map
+  # entry from agent/hwmap.example.yml (that's how it first ran on the Mac).
   esp32c6_devkitc/esp32c6/hpcore:
     paths: ["boards/esp32c6_devkitc*"]
-    hil: {agent_board: esp32c6, mode: device, devices: []}
+    hil: {agent_board: esp32c6, mode: device}
 
   # Needs no hardware: exercises build -> bundle -> HIL queue -> lock end to end.
   # Fully qualified: in sim mode twister registers the pseudo-device under the -p

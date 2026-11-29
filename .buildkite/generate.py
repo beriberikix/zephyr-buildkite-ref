@@ -161,6 +161,11 @@ def docker_plugin(devices: list[str] | None = None, env_extra: list[str] | None 
     }
     if devices:
         cfg["devices"] = devices
+        # Serial nodes are root:dialout 0660 and the container runs as the agent's
+        # UID with no supplementary groups. The name resolves in the image's
+        # /etc/group (Debian: 20), which must match the host's dialout GID
+        # (Debian, Ubuntu, Raspberry Pi OS: 20).
+        cfg["additional-groups"] = ["dialout"]
     return {DOCKER_PLUGIN: cfg}
 
 
