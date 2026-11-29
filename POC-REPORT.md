@@ -1,6 +1,21 @@
 # POC report: Zephyr app CI on Buildkite vs GitHub Actions
 
-Date: 2026-11-28. Every number here was measured in this POC unless marked otherwise. Raw build JSON is in `.zci/runs/` (gitignored; produced by `ci/poc/bkapi.py`).
+Dates: 2026-11-28 to 2026-11-29. Every number here was measured in this POC unless marked otherwise. Raw build JSON is in `.zci/runs/` (gitignored; produced by `ci/poc/bkapi.py`).
+
+## Summary
+
+**What was built.** A Zephyr application repo with three CI tiers driven by one planner (`.buildkite/generate.py`): emulation (twister on `native_sim` and QEMU, sharded), per-board builds with memory reports, and hardware-in-the-loop (HIL) tests. The same plan and scripts run on Buildkite and on GitHub Actions.
+
+**What it showed.**
+- **Speed comes from persistent agents, not the platform's scheduler.** A warm full run took 58 s on Buildkite's self-hosted agents and 5m 35s on GitHub's hosted runners. About 2 minutes of every GitHub Actions job is setup (`west update`, SDK and pip restore); compiling takes 10–16 s on both. The hardware isn't comparable (8-CPU Mac against 2-vCPU VMs).
+- **Real-hardware HIL works on Buildkite with unprivileged containers.** Three boards with three different flashing methods passed on a Raspberry Pi 4: UART with esptool, CMSIS-DAP with pyocd, and J-Link with OpenOCD (no SEGGER software). They ran together in one build (#26). Each job holds its board for 51–69 s, of which about 7 s is flashing and testing.
+- **Buildkite's pipeline model fits HIL better.** Jobs are added at runtime, a lost agent's job is retried automatically, a flaky board soft-fails without a red check, and fork PRs stop before any repo code runs.
+- **GitHub Actions needs no infrastructure for the build and emulation tiers** and cost about $0.16 per warm full run in billable minutes. Buildkite's own pricing and the cost of running agent hosts were not measured.
+- **The reference design needed 19 fixes** to work end to end, all committed (see "Problems found").
+
+**Not settled.** Whether self-hosted GitHub Actions runners close the speed gap and handle HIL as well; see "Open questions". Also untested: power cycling, SEGGER's own tools, scheduled builds, and fork PRs on GitHub Actions.
+
+**Recommendation.** If HIL is part of the plan, move Zephyr CI to Buildkite with Linux HIL hosts (passthrough, one agent per board, a powered USB hub). The next step is a two-week pilot on one real team repo: one Linux HIL host, the CI image in a registry, agents under systemd, and Buildkite pricing confirmed for the team's size. If HIL is not needed soon, GitHub Actions with the build and emulation tiers is enough, and costs less to run.
 
 ## What ran
 
@@ -8,11 +23,11 @@ Date: 2026-11-28. Every number here was measured in this POC unless marked other
 |---|---|
 | Buildkite org `jonathan-beri`, Default cluster, self-hosted queues `build` and `hil`, pipeline `zephyr-buildkite-ref` | ran |
 | Local agents on an Apple-silicon Mac (Docker Desktop 8 CPU / 8 GB): `build` spawn 2, `hil` `board=simboard` spawn 1 | ran |
-| HIL host: Raspberry Pi 4 (4 GB, Debian 13 arm64, Docker 26.1.5 from Debian), `hil` `board=esp32c6` spawn 1 | ran (#20–#22) |
-| CI image `zephyr-app-ci:v4.5.0-sdk1.0.1-r2` built locally | ran |
+| HIL host: Raspberry Pi 4 (4 GB, Debian 13 arm64, Docker 26.1.5 from Debian), one `hil` agent per board: `esp32c6`, `frdm_mcxa153`, `nrf52840dk`, spawn 1 each | ran (#20–#26) |
+| CI image `zephyr-app-ci:v4.5.0-sdk1.0.1-r6` built locally (r2 for the early builds; r3–r6 added RISC-V, esptool, pyocd and its pack, and Debian's OpenOCD) | ran |
 | Emulation (`native_sim/native/64`, `qemu_x86`, 3 shards), 4 board builds, memory annotation | ran, green |
 | HIL in `sim` mode (QEMU `qemu_cortex_m3` on the `hil` queue) | ran, green |
-| HIL in `device` mode on real hardware (Phase 4) | **ran, green** on an ESP32-C6-DevKitC, two ways:<br>• Linux passthrough on a Raspberry Pi 4 (#21, #22)<br>• the Mac through a host-side RFC2217 serial bridge (#18, #19)<br>Docker Desktop USB/IP was tried first: it attached, but couldn't reset the chip into its ROM loader.<br>Also **ran, green** on an NXP FRDM-MCXA153 flashed through its MCU-Link (CMSIS-DAP) with pyocd, on the Pi (#23).<br>Also **ran, green** on an nRF52840 DK flashed through its J-Link OB with Debian's OpenOCD, on the Pi (#24). In #24 all three boards' jobs ran at once: the ESP32-C6 and MCXA153 flashes timed out, and each passed when retried alone. The Pi logged under-voltage throughout. |
+| HIL in `device` mode on real hardware (Phase 4) | **ran, green** on an ESP32-C6-DevKitC, two ways:<br>• Linux passthrough on a Raspberry Pi 4 (#21, #22)<br>• the Mac through a host-side RFC2217 serial bridge (#18, #19)<br>Docker Desktop USB/IP was tried first: it attached, but couldn't reset the chip into its ROM loader.<br>Also **ran, green** on an NXP FRDM-MCXA153 flashed through its MCU-Link (CMSIS-DAP) with pyocd, on the Pi (#23).<br>Also **ran, green** on an nRF52840 DK flashed through its J-Link OB with Debian's OpenOCD, on the Pi (#24). All three ran at once and passed in #26. The same in #24 timed out two flashes, with the Pi logging under-voltage; both passed when retried alone. |
 | Scenarios 1–8 on Buildkite | ran (results below) |
 | Scenario 9, Test Engine | **ran, green** (#26). `zephyr-emu` received 2 passing executions per build (#25, #26). `zephyr-hil` received 4 from #26: three on the Pi, one sim. The first attempt (#25) failed an empty emu shard; see problem 19. The HIL token also has to be on every remote HIL host. |
 | GitHub Actions `ci.yml` in a private repo, hosted `ubuntu-24.04` runners | ran: cold, warm, scenarios 1, 2, 6, 7b, 8 |
@@ -58,18 +73,18 @@ Hardware is not comparable, and that is part of the result. The Buildkite agents
 | 7a | Agent killed mid-job | #15: SIGKILL at 16:30:25; lost jobs auto-retried at 16:33:00 and 16:34:00 (about 2.5–3.5 min detection); build passed | no built-in automatic retry (docs); not run |
 | 7b | Real test failure | #16: failed, `exit=1`, **not** retried; HIL skipped | PR #4: failed, HIL skipped, no retry |
 | 8 | Flaky HIL | #17: HIL failed and shown as `soft_failed`; build passed | PR #5: run "success", but the HIL job shows as a **failed check** on the PR |
-| 9 | Test Engine | suites created; upload pending tokens | n/a |
+| 9 | Test Engine | #26: `zephyr-emu` 2 passing executions, `zephyr-hil` 4. #25 first failed an empty emu shard (problem 19) | n/a |
 
 ## Real-hardware HIL (Phase 4)
 
-Board: an ESP32-C6-DevKitC-1 on its CP2102N UART port (`10c4:ea60`). It ran on the Mac first, then on a Raspberry Pi 4.
+Three boards, three flashing methods: an ESP32-C6-DevKitC-1 over its CP2102N UART (`10c4:ea60`), an NXP FRDM-MCXA153 over its MCU-Link (CMSIS-DAP), and a Nordic nRF52840 DK over its J-Link OB. All three ran on a Raspberry Pi 4. The ESP32-C6 ran on the Mac first.
 
 **Linux passthrough on a Raspberry Pi 4 (the intended production path).**
 - Setup:
   - Debian 13 packages `git` and `docker.io`; the user is in the `docker` group, which is effectively root on that host.
   - A udev rule keyed on the CP2102N serial number gives `/dev/hil/esp32c6/serial`.
   - buildkite-agent 4.13.0 is installed in `$HOME`, checked against the release SHA-256.
-  - The CI image is copied from the Mac with `docker save | ssh docker load` (both arm64; 416 s).
+  - The CI image is copied from the Mac with `docker save | ssh docker load` (both arm64): 416 s (r3), 228 s (r4), 174 s (r5), 681 s (r6).
   - Code comes from the private GitHub repo through a read-only deploy key. A Pi-only `url.insteadOf` maps the pipeline's `file://` URL, so the Mac agents are unchanged.
 - The container gets `--device /dev/bus/usb --device /dev/hil/esp32c6/serial --group-add dialout`. No privileged container and no bridge.
 - First run (#20) failed. Twister held the tty while esptool flashed and swallowed the first byte of the stub's `OHAI` greeting: "Failed to start stub flasher. Unexpected response: b'HAI'". The fix is the same `flash_before: true` plus a reset-on-open console relay (`reset-console.py`) used for the bridge.
@@ -105,7 +120,7 @@ Board: an ESP32-C6-DevKitC-1 on its CP2102N UART port (`10c4:ea60`). It ran on t
 - #26 then ran all three at once and passed (nRF 74.6 s, ESP32-C6 137.3 s, MCXA153 136.2 s), with one under-voltage event logged. So the failure is intermittent, not deterministic.
 - Fix to try first: a proper supply and a powered USB hub. If flashes still time out under load, serialize HIL jobs per host as well as per board.
 
-The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with the `esp32` runner (esptool 5.7.0); the test is the console harness.
+**The Mac: ESP32-C6 without Linux passthrough.** Zephyr target `esp32c6_devkitc/esp32c6/hpcore`, flashed with the `esp32` runner (esptool 5.7.0); the test is the console harness. Docker Desktop has no device passthrough, so two routes were tried.
 
 **USB/IP (Docker Desktop's documented route).** Three attempts, then abandoned:
 - The jiegec/usbip `host` example (commit `d5774284`) exported the CP2102N. A `--privileged --pid=host` helper container attached it, and Linux's `cp210x` driver created `/dev/ttyUSB0` in the VM.
@@ -123,7 +138,7 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
 - Evidence (#19, from `handler.log`): the ROM banner, Zephyr's simple boot with the image's compile time (`22:31:58`, built in the same build), then `HIL READY`. 1 of 1 test passed.
 - Scope: this covers UART-flashed boards. Boards flashed through a debug probe need device passthrough on a Linux host (below).
 
-**Timing.**
+**Timing on the Mac bridge.**
 - The HIL job holds the board's lock for about 76 s, against about 7 s in sim mode. Writing 143,808 bytes at 921,600 baud takes 5.0 s.
 - The rest isn't optimized:
   - The runner and esptool each open an RFC2217 connection.
@@ -171,7 +186,7 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
 - **Dynamic pipelines.** `pipeline upload` adds exactly the jobs a change needs. GitHub Actions has to declare every job and skip the ones with empty matrices; skipped jobs show raw names like `build ${{ matrix.board }}`.
 - **HIL lock cost.** Both platforms serialized the HIL jobs.
   - In sim mode, Buildkite holds the lock for about 7 s. GitHub Actions holds it for about 2.5 minutes per job, because the setup runs inside the locked job. With one physical board, that's roughly 20× more board time per job.
-  - On the real ESP32-C6, Buildkite held it for 51–58 s on the Pi (passthrough) and about 76 s on the Mac (bridge). Only 3–7 s of that is flashing and testing.
+  - On real boards, Buildkite held it for 51–69 s per job on the Pi when the job ran alone (passthrough, all three boards) and about 76 s on the Mac (bridge). Only about 7 s of that is flashing and testing; the rest is checkout, `west update`, artifact download and container start.
   - A GitHub Actions self-hosted runner on the same board was not tried. Whether it would add the same ~2 min setup inside the lock depends on how that runner is provisioned.
 - **Infrastructure retries.** `retry.automatic` on `exit_status: -1` recovered a killed agent with no human involved (about 3 min to detect). GitHub Actions has no built-in automatic retry.
 - **Soft-fail semantics.** Buildkite's `soft_fail` is a distinct state. GitHub's `continue-on-error` turns the run green but leaves a red check on the PR, which a required check would block on.
@@ -202,7 +217,7 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
    - Still unvalidated:
      - `pre-exit` cleanup
      - power cycling
-   - About 45 s of each Pi HIL job is setup and teardown around 7 s of board time, mostly checkout, `west update` and artifact transfer. A slimmer HIL workspace is the next speed-up.
+   - About 45–60 s of each Pi HIL job is setup and teardown around 7 s of board time: checkout, `west update`, artifact transfer, and about 17 s just to start a container on this Pi. A slimmer HIL workspace and faster host storage (SSD instead of SD card) are the next speed-ups.
 2. **Build agents:**
    - Linux hosts or an autoscaling group with the CI image pre-pulled.
    - Keep the named-volume caches, and add a prune job for `zci-ws-*` volumes from old manifests (about 1.8 GB each).

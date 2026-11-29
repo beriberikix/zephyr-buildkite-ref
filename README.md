@@ -57,14 +57,15 @@ ci/image/             CI image: Dockerfile, pinned Python deps, build script
 ci/poc/bkapi.py       create, wait for and time builds via the REST API
 west.yml, CMakeLists.txt, prj.conf, src/     minimal app
 tests/emu/smoke       ztest on native_sim/native/64 and qemu_x86
-tests/hil/console     console-harness test on real boards (esp32c6 ran; qemu_cortex_m3 in sim mode)
+tests/hil/console     console-harness test on real boards (esp32c6, frdm_mcxa153, nrf52840dk ran;
+                      qemu_cortex_m3 in sim mode)
 ```
 
 ## Run it locally (macOS or Linux, no root)
 
 Prerequisites: Docker, Python 3, buildkite-agent 4.13+ (`brew install buildkite/buildkite/buildkite-agent@4`).
 
-1. **CI image**: `ci/image/build.sh` builds `zephyr-app-ci:<tag from .buildkite/ci-image>`. It takes about 75 s and is about 0.7 GB compressed, built on `ghcr.io/embeddedcontainers/zephyr`.
+1. **CI image**: `ci/image/build.sh` builds `zephyr-app-ci:<tag from .buildkite/ci-image>` on `ghcr.io/embeddedcontainers/zephyr`. The current tag (r6) took 115 s on the POC Mac and is 4.6 GB unpacked (arm, x86_64 and RISC-V toolchains, flashing tools).
 2. **Buildkite org**, in a cluster:
    - Self-hosted queues `build` and `hil`.
    - An agent token limited to those queues.
@@ -88,7 +89,7 @@ PLAN_CHANGED_FILES="README.md" python3 .buildkite/generate.py --format=gha
 
 ## Device-mode HIL host
 
-**Linux, device passthrough** (what runs the ESP32-C6 on the Raspberry Pi 4):
+**Linux, device passthrough** (what runs the ESP32-C6, FRDM-MCXA153 and nRF52840 DK on the Raspberry Pi 4):
 
 - **Packages** (root): Docker and git. Add the agent user to the `docker` group, which is root-equivalent.
 - **Agent binary**: buildkite-agent in `$HOME` (no root).
@@ -96,7 +97,10 @@ PLAN_CHANGED_FILES="README.md" python3 .buildkite/generate.py --format=gha
   - The repo must be readable from the host.
   - The POC uses a read-only deploy key, plus `git config --global url."git@github.com:<org>/<repo>.git".insteadOf "file:///…"` because the pipeline points at the Mac's `file://` checkout.
   - With a real Git host, just use the pipeline URL.
-- **Agent setup**: `ZCI_HIL_BOARDS=esp32c6 ZCI_REPO_REGEX='^<pipeline repo URL>/?$' agent/agentctl install`, then `agentctl start hil-esp32c6`.
+- **Agents**: one per board, tagged `queue=hil,board=<agent_board>`, `spawn=1`. On the Pi: `ZCI_HIL_BOARDS="esp32c6 frdm_mcxa153 nrf52840dk" ZCI_REPO_REGEX='^<pipeline repo URL>/?$' agent/agentctl install`, then `agentctl start hil-<board>` for each. `agentctl` doesn't survive a reboot; use systemd for a real host.
+- **udev rules** (`agent/99-hil.rules.example`, root) give each board a stable `/dev/hil/<board>/serial`, and give libusb probes' USB nodes to `dialout`.
+- **Hardware map**: `~/.zephyr-ci/hil/hwmap.yml`, one entry per board (`agent/hwmap.example.yml`; start from `west twister --generate-hardware-map`). Platforms must be fully qualified (`nrf52840dk/nrf52840`).
+- **Test Engine**: the HIL suite token in the host's own `~/.zephyr-ci/secrets.d/test-engine.env`. The plan decides from the build agent's environment whether to add the collector, so a HIL host without the token fails its jobs.
 - **Probe-flashed boards** (pyocd over CMSIS-DAP, e.g. FRDM-MCXA153):
   - A udev rule gives the probe's USB node to `dialout` (`agent/99-hil.rules.example`).
   - The hardware map's `id` is the probe serial.
@@ -105,15 +109,10 @@ PLAN_CHANGED_FILES="README.md" python3 .buildkite/generate.py --format=gha
   - A udev rule gives the J-Link's USB node to `dialout`, as for CMSIS-DAP probes.
   - The hardware map uses `runner: openocd` with `--openocd=/usr/bin/openocd` (Debian's build in the image) and `--cmd-pre-init=adapter serial <serial>` in `runner_params`. Quote the `id`: J-Link serials have leading zeros.
   - The SDK's own OpenOCD can't see current J-Link OB probes (USB PID 0x1024, libjaylink 0.3.1), so don't drop the `--openocd` override.
-- **Power**: with three bus-powered boards, the Pi 4 logged under-voltage during HIL jobs, and two flashes timed out when three jobs ran at once (#24). Use the official 5.1 V/3 A supply and a powered USB hub.
+- **Power**: with three bus-powered boards, the Pi 4 logged under-voltage during HIL jobs. Two flashes timed out once when three jobs ran at once (#24); the same three passed together in #26. Use the official 5.1 V/3 A supply and a powered USB hub.
 - **UART-flashed boards** (Espressif): in the hardware map, use `serial_pty` with `reset-console.py` and `flash_before: true`, not `serial:` (see `agent/hwmap.example.yml`). Twister holding the tty during flashing breaks esptool.
-
-
-- **Agent**: one per board, tagged `queue=hil,board=<agent_board>`, `spawn=1` (`ZCI_HIL_BOARDS="nrf52840dk" agent/agentctl install`).
-- **udev rules** (`agent/99-hil.rules.example`) give each board a stable `/dev/hil/<board>/serial`. Installing them needs root.
-- **Hardware map**: `~/.zephyr-ci/hil/hwmap.yml`, generated with `west twister --generate-hardware-map`. Platforms must be fully qualified (`nrf52840dk/nrf52840`).
 - **Power cycling** (optional): `~/.zephyr-ci/hil/power-cycle.sh` for your power-control hardware (`agent/power-cycle.example.sh`). Without it, the pre-command hook logs that it isn't power-cycling.
-- **Enable the board** in `boards.yml` (`enabled: true` or remove the key).
+- **Enable the board** in `boards.yml` (remove `enabled: false`).
 
 **Any host, Espressif board over the RFC2217 bridge** (what ran on the POC Mac):
 
@@ -144,7 +143,7 @@ On GitHub Actions a device-mode board runs only if its `agent_board` is listed i
   - `no-local-hooks=true`, plus `allowed-repositories` and `allowed-plugins` regexes.
   - `no-local-hooks` silently turns plugins **off** unless `no-plugins=false` is set explicitly, so it is set.
   - Plugin allowlist entries match the normalized source (`github.com/buildkite-plugins/docker-buildkite-plugin#v…`), not `docker#`.
-- **Test Engine.** The collector's `pre-exit` hook fails the job when its token variable is unset. `generate.py` only adds the plugin when the token is present.
+- **Test Engine.** The collector's `pre-exit` hook fails the job when its token variable is unset, and when no report file matches. `generate.py` only adds the plugin when the token is present, and lets emulation shards upload nothing (an empty `--subset` writes no report). HIL jobs must produce a report.
 
 ## Extensions
 
