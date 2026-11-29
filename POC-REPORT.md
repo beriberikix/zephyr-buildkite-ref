@@ -121,10 +121,10 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
    - The upstream CI image is 7.6 GB compressed for amd64. The purpose-built image was about 0.7 GB compressed (3.1 GB unpacked) before the RISC-V toolchain. With it (r3) it's 4.5 GB unpacked; compressed size not measured.
 10. **Device-mode HIL hard-coded Linux devices.** `/dev/bus/usb` and `/dev/hil/<board>/serial` would fail `docker run` on any host without them. Now `hil.devices` in `boards.yml`, with that list as the default.
 11. **`esp_rfc2217_server` stalls on macOS** before it accepts connections. It resolves `gethostname()` for a banner, which blocks for a long time, while clients time out in the listen backlog. It looks like "Remote does not seem to support RFC2217". The wrapper answers that lookup locally.
+12. **GitHub Actions would queue device-mode HIL forever** with no matching self-hosted runner. The plan step now drops device boards that aren't listed in `vars.ZCI_DEVICE_HIL_RUNNERS`.
 13. **`stat -f '%Lp'` first broke Linux hosts.** On GNU stat, `-f` means filesystem status and exits 0, so `agentctl` rejected a mode-600 token file. The environment hook would also have skipped every `secrets.d` file. GNU syntax is now tried first.
 14. **Twister holding the board's UART during esptool flashing** corrupts the ROM-loader exchange (#20). For UART-flashed boards, the hardware map uses `flash_before: true` and `reset-console.py` instead of `serial:`.
 15. **Device passthrough needs the `dialout` group** inside the container. The agent's UID alone can't open a `root:dialout 0660` tty. The generator now adds `additional-groups: [dialout]` whenever devices are passed through.
-12. **GitHub Actions would queue device-mode HIL forever** with no matching self-hosted runner. The plan step now drops device boards that aren't listed in `vars.ZCI_DEVICE_HIL_RUNNERS`.
 
 ## Comparison
 
