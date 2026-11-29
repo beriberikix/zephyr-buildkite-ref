@@ -7,11 +7,12 @@ Date: 2026-11-28. Every number here was measured in this POC unless marked other
 | Item | Status |
 |---|---|
 | Buildkite org `jonathan-beri`, Default cluster, self-hosted queues `build` and `hil`, pipeline `zephyr-buildkite-ref` | ran |
-| Local agents on an Apple-silicon Mac (Docker Desktop 8 CPU / 8 GB): `build` spawn 2, `hil` `board=simboard` spawn 1, `hil` `board=esp32c6` spawn 1 | ran |
+| Local agents on an Apple-silicon Mac (Docker Desktop 8 CPU / 8 GB): `build` spawn 2, `hil` `board=simboard` spawn 1 | ran |
+| HIL host: Raspberry Pi 4 (4 GB, Debian 13 arm64, Docker 26.1.5 from Debian), `hil` `board=esp32c6` spawn 1 | ran (#20–#22) |
 | CI image `zephyr-app-ci:v4.5.0-sdk1.0.1-r2` built locally | ran |
 | Emulation (`native_sim/native/64`, `qemu_x86`, 3 shards), 4 board builds, memory annotation | ran, green |
 | HIL in `sim` mode (QEMU `qemu_cortex_m3` on the `hil` queue) | ran, green |
-| HIL in `device` mode on real hardware (Phase 4) | **ran, green** (#18, #19): ESP32-C6-DevKitC flashed and tested from the CI container through a host-side RFC2217 serial bridge. Docker Desktop USB/IP was tried first: it attached, but couldn't reset the chip into its ROM loader. Probe-flashed boards (nRF, NXP) were not tested. |
+| HIL in `device` mode on real hardware (Phase 4) | **ran, green** on an ESP32-C6-DevKitC, two ways:<br>• Linux passthrough on a Raspberry Pi 4 (#21, #22)<br>• the Mac through a host-side RFC2217 serial bridge (#18, #19)<br>Docker Desktop USB/IP was tried first: it attached, but couldn't reset the chip into its ROM loader. Probe-flashed boards (nRF, NXP) were not tested. |
 | Scenarios 1–8 on Buildkite | ran (results below) |
 | Scenario 9, Test Engine | suites `zephyr-emu` and `zephyr-hil` created. **Upload not verified**: tokens not yet in `secrets.d` at the time of writing. |
 | GitHub Actions `ci.yml` in a private repo, hosted `ubuntu-24.04` runners | ran: cold, warm, scenarios 1, 2, 6, 7b, 8 |
@@ -30,7 +31,8 @@ Date: 2026-11-28. Every number here was measured in this POC unless marked other
 | Board build, warm, job total | 9–15 s | 2m 15s–3m 02s (build step itself 10–16 s) |
 | Emu shard, warm, job total | 10–13 s | 2m 38s–2m 51s (twister step 3–22 s) |
 | HIL job, warm (sim) | 7–9 s, test 1.3 s | 2m 13s, test step 4 s |
-| HIL job, real ESP32-C6 (device) | 75.5 s (#18), 75.7 s (#19). Flash command about 41 s, of which the write is 5.0 s; serial attach to pass about 27 s | not run: hosted runners can't reach the board, and there's no self-hosted runner |
+| HIL job, real ESP32-C6, Pi passthrough | 50.6 s (#21), 57.7 s (#22). Flash command 6.2 s, of which the write is 2.4 s; serial attach to pass 0.8 s | not run: hosted runners can't reach the board, and there's no self-hosted runner |
+| HIL job, real ESP32-C6, Mac RFC2217 bridge | 75.5 s (#18), 75.7 s (#19). Flash command about 41 s, of which the write is 5.0 s; serial attach to pass about 27 s | not run |
 | ccache, nrf52840dk, warm | 123/123 hits | 123/123 hits (only with `CCACHE_IGNOREOPTIONS`) |
 | Queue wait, warm | up to 28 s (7 jobs on 2 build agents) | ~1–3 s to pick up a hosted runner |
 
@@ -57,7 +59,23 @@ Hardware is not comparable, and that is part of the result. The Buildkite agents
 
 ## Real-hardware HIL (Phase 4)
 
-Board: an ESP32-C6-DevKitC-1, plugged into the Mac through its CP2102N UART port (`10c4:ea60`). Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with the `esp32` runner (esptool 5.7.0); the test is the console harness.
+Board: an ESP32-C6-DevKitC-1 on its CP2102N UART port (`10c4:ea60`). It ran on the Mac first, then on a Raspberry Pi 4.
+
+**Linux passthrough on a Raspberry Pi 4 (the intended production path).**
+- Setup:
+  - Debian 13 packages `git` and `docker.io`; the user is in the `docker` group, which is effectively root on that host.
+  - A udev rule keyed on the CP2102N serial number gives `/dev/hil/esp32c6/serial`.
+  - buildkite-agent 4.13.0 is installed in `$HOME`, checked against the release SHA-256.
+  - The CI image is copied from the Mac with `docker save | ssh docker load` (both arm64; 416 s).
+  - Code comes from the private GitHub repo through a read-only deploy key. A Pi-only `url.insteadOf` maps the pipeline's `file://` URL, so the Mac agents are unchanged.
+- The container gets `--device /dev/bus/usb --device /dev/hil/esp32c6/serial --group-add dialout`. No privileged container and no bridge.
+- First run (#20) failed. Twister held the tty while esptool flashed and swallowed the first byte of the stub's `OHAI` greeting: "Failed to start stub flasher. Unexpected response: b'HAI'". The fix is the same `flash_before: true` plus a reset-on-open console relay (`reset-console.py`) used for the bridge.
+- #21 and #22 then passed. `handler.log` shows the image's compile time from the same build, then `HIL READY`.
+- Flash command 6.2 s, write 2.4 s at 921,600 baud, serial attach to pass 0.8 s.
+- The rest of the 51–58 s job is setup and teardown, derived from the job and twister timestamps: about 24–28 s before twister starts flashing, and 15–27 s after the pass.
+- So the Mac bridge's extra cost was RFC2217 overhead, not the board: about 35 s on flashing and 26 s on the console.
+
+The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with the `esp32` runner (esptool 5.7.0); the test is the console harness.
 
 **USB/IP (Docker Desktop's documented route).** Three attempts, then abandoned:
 - The jiegec/usbip `host` example (commit `d5774284`) exported the CP2102N. A `--privileged --pid=host` helper container attached it, and Linux's `cp210x` driver created `/dev/ttyUSB0` in the VM.
@@ -103,6 +121,9 @@ Board: an ESP32-C6-DevKitC-1, plugged into the Mac through its CP2102N UART port
    - The upstream CI image is 7.6 GB compressed for amd64. The purpose-built image was about 0.7 GB compressed (3.1 GB unpacked) before the RISC-V toolchain. With it (r3) it's 4.5 GB unpacked; compressed size not measured.
 10. **Device-mode HIL hard-coded Linux devices.** `/dev/bus/usb` and `/dev/hil/<board>/serial` would fail `docker run` on any host without them. Now `hil.devices` in `boards.yml`, with that list as the default.
 11. **`esp_rfc2217_server` stalls on macOS** before it accepts connections. It resolves `gethostname()` for a banner, which blocks for a long time, while clients time out in the listen backlog. It looks like "Remote does not seem to support RFC2217". The wrapper answers that lookup locally.
+13. **`stat -f '%Lp'` first broke Linux hosts.** On GNU stat, `-f` means filesystem status and exits 0, so `agentctl` rejected a mode-600 token file. The environment hook would also have skipped every `secrets.d` file. GNU syntax is now tried first.
+14. **Twister holding the board's UART during esptool flashing** corrupts the ROM-loader exchange (#20). For UART-flashed boards, the hardware map uses `flash_before: true` and `reset-console.py` instead of `serial:`.
+15. **Device passthrough needs the `dialout` group** inside the container. The agent's UID alone can't open a `root:dialout 0660` tty. The generator now adds `additional-groups: [dialout]` whenever devices are passed through.
 12. **GitHub Actions would queue device-mode HIL forever** with no matching self-hosted runner. The plan step now drops device boards that aren't listed in `vars.ZCI_DEVICE_HIL_RUNNERS`.
 
 ## Comparison
@@ -116,7 +137,7 @@ Board: an ESP32-C6-DevKitC-1, plugged into the Mac through its CP2102N UART port
 - **Dynamic pipelines.** `pipeline upload` adds exactly the jobs a change needs. GitHub Actions has to declare every job and skip the ones with empty matrices; skipped jobs show raw names like `build ${{ matrix.board }}`.
 - **HIL lock cost.** Both platforms serialized the HIL jobs.
   - In sim mode, Buildkite holds the lock for about 7 s. GitHub Actions holds it for about 2.5 minutes per job, because the setup runs inside the locked job. With one physical board, that's roughly 20× more board time per job.
-  - On the real ESP32-C6, Buildkite held it for about 76 s.
+  - On the real ESP32-C6, Buildkite held it for 51–58 s on the Pi (passthrough) and about 76 s on the Mac (bridge). Only 3–7 s of that is flashing and testing.
   - A GitHub Actions self-hosted runner on the same board was not tried. Whether it would add the same ~2 min setup inside the lock depends on how that runner is provisioned.
 - **Infrastructure retries.** `retry.automatic` on `exit_status: -1` recovered a killed agent with no human involved (about 3 min to detect). GitHub Actions has no built-in automatic retry.
 - **Soft-fail semantics.** Buildkite's `soft_fail` is a distinct state. GitHub's `continue-on-error` turns the run green but leaves a red check on the PR, which a required check would block on.
@@ -140,9 +161,14 @@ Board: an ESP32-C6-DevKitC-1, plugged into the Mac through its CP2102N UART port
 ## POC-to-team changes
 
 1. **HIL hosts.**
-   - UART-flashed boards (Espressif) work today from a Mac through the RFC2217 bridge. Run the bridge and the agent under a service manager (launchd or systemd), not by hand.
-   - Probe-flashed boards (nRF, NXP) need a Linux host with the udev rules and device passthrough. That path is still unvalidated.
-   - Also validate `pre-exit` cleanup and power cycling, and trim the roughly 70 s of non-write time in the ESP32-C6 HIL job.
+   - Use Linux hosts with passthrough, as on the Raspberry Pi. It's faster than the Mac bridge and simpler. Keep the bridge only for boards that must stay on a Mac.
+   - Run the agent under systemd, not `agentctl`, and replace the agent's `docker` group membership with something narrower if the host is shared.
+   - Pre-pull the image from a registry instead of `docker save`.
+   - Still unvalidated:
+     - probe-flashed boards (J-Link or CMSIS-DAP through `/dev/bus/usb`)
+     - `pre-exit` cleanup
+     - power cycling
+   - About 45 s of each Pi HIL job is setup and teardown around 7 s of board time, mostly checkout, `west update` and artifact transfer. A slimmer HIL workspace is the next speed-up.
 2. **Build agents:**
    - Linux hosts or an autoscaling group with the CI image pre-pulled.
    - Keep the named-volume caches, and add a prune job for `zci-ws-*` volumes from old manifests (about 1.8 GB each).
@@ -157,7 +183,7 @@ Board: an ESP32-C6-DevKitC-1, plugged into the Mac through its CP2102N UART port
 
 ## Open questions
 
-- Which boards does the team need under HIL? UART-flashed boards are proven here. Probe-flashed boards still need the Linux passthrough setup.
+- Which boards does the team need under HIL? UART-flashed boards are proven on Linux and macOS hosts. Probe-flashed boards are the remaining gap.
 - Would the team accept self-hosted GitHub Actions runners? Comparing those against Buildkite agents is the like-for-like test this POC didn't run.
 - Buildkite plan and cost for the expected number of users and agents.
 - Do fork PRs need to run at all, or only after a maintainer applies a label?

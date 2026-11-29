@@ -28,7 +28,7 @@ Plans: default branch and scheduled builds run everything. Docs-only changes run
 `boards.yml` sets `hil.mode` per board:
 
 - **`device`**: flash and test the real board through a twister hardware map. Two ways to reach the board from the container:
-  - **Device passthrough** (Linux host): the probe and a stable `/dev/hil/<board>/serial` from the udev rules. This is the default `devices` list in `boards.yml`.
+  - **Device passthrough** (Linux host; ran on a Raspberry Pi 4 for `esp32c6_devkitc`): the probe and a stable `/dev/hil/<board>/serial` from the udev rules. This is the default `devices` list in `boards.yml`. The container also gets the `dialout` group.
   - **RFC2217 serial bridge** (any host, used on the POC Mac for `esp32c6_devkitc`): `agent/hil-serial-bridge` runs esptool's RFC2217 server on the host, bound to 127.0.0.1. The hardware map's `id` is `rfc2217://host.docker.internal:2217?ign_set_control`, which twister passes to the esp32 runner as `--esp-device`. Its `serial_pty` is `.buildkite/scripts/hil/reset-console.py`. The board sets `devices: []`. This works for boards flashed over their UART (Espressif). Boards that need a debug probe (J-Link, CMSIS-DAP) still need passthrough.
   - Docker Desktop's USB/IP support attached the ESP32-C6's CP2102N as `/dev/ttyUSB0` in the VM. Serial data worked, but esptool's DTR/RTS reset into the ROM loader failed every time, while the same probe works natively on macOS. It also needs a privileged helper container, so the POC doesn't use it.
 - **`sim`**: same queue, same bundle handoff, same lock, same `--device-testing` code path, but the "board" is QEMU. The build step records Zephyr's own QEMU command for the image (`sim-run.sh`). A no-op `--flash-command` stages it, and `--device-serial-pty` boots it.
@@ -88,7 +88,16 @@ PLAN_CHANGED_FILES="README.md" python3 .buildkite/generate.py --format=gha
 
 ## Device-mode HIL host
 
-**Linux, device passthrough:**
+**Linux, device passthrough** (what runs the ESP32-C6 on the Raspberry Pi 4):
+
+- **Packages** (root): Docker and git. Add the agent user to the `docker` group, which is root-equivalent.
+- **Agent binary**: buildkite-agent in `$HOME` (no root).
+- **Code**:
+  - The repo must be readable from the host.
+  - The POC uses a read-only deploy key, plus `git config --global url."git@github.com:<org>/<repo>.git".insteadOf "file:///…"` because the pipeline points at the Mac's `file://` checkout.
+  - With a real Git host, just use the pipeline URL.
+- **Agent setup**: `ZCI_HIL_BOARDS=esp32c6 ZCI_REPO_REGEX='^<pipeline repo URL>/?$' agent/agentctl install`, then `agentctl start hil-esp32c6`.
+- **UART-flashed boards** (Espressif): in the hardware map, use `serial_pty` with `reset-console.py` and `flash_before: true`, not `serial:` (see `agent/hwmap.example.yml`). Twister holding the tty during flashing breaks esptool.
 
 
 - **Agent**: one per board, tagged `queue=hil,board=<agent_board>`, `spawn=1` (`ZCI_HIL_BOARDS="nrf52840dk" agent/agentctl install`).
