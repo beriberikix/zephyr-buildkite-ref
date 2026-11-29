@@ -166,7 +166,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           path: app
-      - uses: zephyrproject-rtos/action-zephyr-setup@v1.0.16
+      # Sim mode, hosted runner: install the SDK and west workspace per job.
+      - if: matrix.mode == 'sim'
+        uses: zephyrproject-rtos/action-zephyr-setup@v1.0.16
         with:
           app-path: app
           toolchains: ${{ env.SETUP_TOOLCHAINS }}
@@ -175,8 +177,29 @@ jobs:
         with:
           name: build-${{ matrix.slug }}
           path: app
-      - working-directory: app
+      - if: matrix.mode == 'sim'
+        working-directory: app
         run: .buildkite/scripts/hil.sh '${{ matrix.board }}' ${{ matrix.slug }}
+      # Device mode, self-hosted runner on the HIL host: the same container,
+      # workspace volume, devices and hardware map as the Buildkite HIL step
+      # (generate.py docker_plugin), so the two platforms are compared like for
+      # like. Assumes the default devices (/dev/bus/usb + the board's udev symlink)
+      # and the host's $HOME/.zephyr-ci/hil/hwmap.yml.
+      - if: matrix.mode == 'device'
+        working-directory: app
+        env:
+          BOARD: ${{ matrix.board }}
+          SLUG: ${{ matrix.slug }}
+          AB: ${{ matrix.agent_board }}
+        run: |
+          image="$(grep -v '^#' .buildkite/ci-image | grep -m1 .)"
+          ws="zci-ws-$(sha256sum west.yml | cut -c1-12)"
+          mkdir -p .zci && cp "$HOME/.zephyr-ci/hil/hwmap.yml" .zci/hwmap.yml
+          docker run --rm -u "$(id -u):$(id -g)" --group-add dialout \
+            --device /dev/bus/usb --device "/dev/hil/$AB/serial" \
+            -v "$ws:/workdir" -v zci-ccache:/ccache -v "$PWD:/workdir/app" -w /workdir/app \
+            -e HIL_MODE -e HWMAP=/workdir/app/.zci/hwmap.yml \
+            "$image" .buildkite/scripts/hil.sh "$BOARD" "$SLUG"
       - if: always()
         uses: actions/upload-artifact@v7
         with:
