@@ -169,16 +169,25 @@ def docker_plugin(devices: list[str] | None = None, env_extra: list[str] | None 
     return {DOCKER_PLUGIN: cfg}
 
 
-def collector(files: str, token_env: str) -> list[dict]:
+def collector(files: str, token_env: str, allow_empty: bool = False) -> list[dict]:
     """Test Engine upload, only if the suite token is configured.
 
     test-collector's pre-exit hook exits 1 when its token variable is unset, which
     fails an otherwise green job. The plan step runs with the same agent
     environment hook (secrets.d) as the test jobs, so its env is the right check.
+    Every agent that runs these jobs (including remote HIL hosts) needs the token.
+
+    It also exits 1 when no file matches. allow_empty sets missing-error to 0 for
+    jobs that can legitimately produce no report (an emu shard whose twister
+    --subset selected no tests); HIL jobs keep the default, since a HIL job
+    without a report is a real failure.
     """
     if not os.environ.get(token_env):
         return []
-    return [{COLLECTOR_PLUGIN: {"files": files, "format": "junit", "api-token-env-name": token_env}}]
+    cfg = {"files": files, "format": "junit", "api-token-env-name": token_env}
+    if allow_empty:
+        cfg["missing-error"] = 0
+    return [{COLLECTOR_PLUGIN: cfg}]
 
 
 def with_deps(step: dict, *deps) -> dict:
@@ -200,7 +209,7 @@ def emu_step(gate: list[str]) -> dict:
         "agents": {"queue": "build"},
         "plugins": [
             docker_plugin(),
-            *collector("twister-out/emu-*/twister.xml", "BK_TEST_ENGINE_TOKEN_EMU"),
+            *collector("twister-out/emu-*/twister.xml", "BK_TEST_ENGINE_TOKEN_EMU", allow_empty=True),
         ],
         "artifact_paths": ["twister-out/emu-*/twister.json", "twister-out/emu-*/twister.xml"],
         "timeout_in_minutes": 20,
