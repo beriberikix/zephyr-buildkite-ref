@@ -63,6 +63,8 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
 
 # CMSIS device packs for pyocd targets that aren't built in, pinned by checksum.
 # Passed per board via the hardware map: runner_params --tool-opt=--pack=<file>.
+# ADD --chmod also applies to the directory it creates (0644, not traversable);
+# it is reset to 0755 below.
 # This avoids pyocd's ~150 MB pack index and an unpinned "latest" download.
 ADD --chmod=0644 --checksum=sha256:ec99e31770aa2d80b0b78f624f3a4728f1fc1baddf979437bdf096ce3c46aef7 \
     https://mcuxpresso.nxp.com/cmsis_pack/repo/NXP.MCXA153_DFP.26.09.00.pack /opt/cmsis-packs/NXP.MCXA153_DFP.26.09.00.pack
@@ -70,7 +72,8 @@ ADD --chmod=0644 --checksum=sha256:ec99e31770aa2d80b0b78f624f3a4728f1fc1baddf979
 # Writable locations for an arbitrary UID. /workdir and /ccache are mountpoints for
 # named volumes; Docker copies this mode into a new, empty volume.
 RUN mkdir -p /home/ci /workdir /ccache \
- && chmod 1777 /home/ci /workdir /ccache
+ && chmod 1777 /home/ci /workdir /ccache \
+ && chmod 0755 /opt/cmsis-packs
 ENV HOME=/home/ci \
     CCACHE_DIR=/ccache \
     CCACHE_MAXSIZE=5G
