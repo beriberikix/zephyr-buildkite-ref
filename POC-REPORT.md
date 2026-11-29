@@ -14,7 +14,7 @@ Date: 2026-11-28. Every number here was measured in this POC unless marked other
 | HIL in `sim` mode (QEMU `qemu_cortex_m3` on the `hil` queue) | ran, green |
 | HIL in `device` mode on real hardware (Phase 4) | **ran, green** on an ESP32-C6-DevKitC, two ways:<br>• Linux passthrough on a Raspberry Pi 4 (#21, #22)<br>• the Mac through a host-side RFC2217 serial bridge (#18, #19)<br>Docker Desktop USB/IP was tried first: it attached, but couldn't reset the chip into its ROM loader.<br>Also **ran, green** on an NXP FRDM-MCXA153 flashed through its MCU-Link (CMSIS-DAP) with pyocd, on the Pi (#23).<br>Also **ran, green** on an nRF52840 DK flashed through its J-Link OB with Debian's OpenOCD, on the Pi (#24). In #24 all three boards' jobs ran at once: the ESP32-C6 and MCXA153 flashes timed out, and each passed when retried alone. The Pi logged under-voltage throughout. |
 | Scenarios 1–8 on Buildkite | ran (results below) |
-| Scenario 9, Test Engine | suites `zephyr-emu` and `zephyr-hil` created. **Upload not verified**: tokens not yet in `secrets.d` at the time of writing. |
+| Scenario 9, Test Engine | **ran, green** (#26). `zephyr-emu` received 2 passing executions per build (#25, #26). `zephyr-hil` received 4 from #26: three on the Pi, one sim. The first attempt (#25) failed an empty emu shard; see problem 19. The HIL token also has to be on every remote HIL host. |
 | GitHub Actions `ci.yml` in a private repo, hosted `ubuntu-24.04` runners | ran: cold, warm, scenarios 1, 2, 6, 7b, 8 |
 | GitHub Actions: fork PR, runner loss, self-hosted HIL | **not run** (private repo with no forks; hosted runners can't be killed; no self-hosted runner). Documented behavior only. |
 
@@ -102,6 +102,7 @@ Board: an ESP32-C6-DevKitC-1 on its CP2102N UART port (`10c4:ea60`). It ran on t
 - Retried one at a time, both passed (68.8 s and 68.5 s).
 - The kernel logged "Undervoltage detected!" repeatedly, from the moment those jobs started, and `vcgencmd get_throttled` reports 0x50000: under-voltage and throttling occurred. The Pi powers all three boards over USB.
 - Under-voltage is the likely cause; it isn't proven. Load on 4 cores and an SD card is the alternative explanation. Even idle, `docker run … true` takes about 17 s on this Pi.
+- #26 then ran all three at once and passed (nRF 74.6 s, ESP32-C6 137.3 s, MCXA153 136.2 s), with one under-voltage event logged. So the failure is intermittent, not deterministic.
 - Fix to try first: a proper supply and a powered USB hub. If flashes still time out under load, serialize HIL jobs per host as well as per board.
 
 The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with the `esp32` runner (esptool 5.7.0); the test is the console harness.
@@ -157,6 +158,7 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
 16. **`ADD --chmod=0644` also set the directory it created to 0644**, which isn't traversable, so the pack was unreadable for non-root jobs. The permissions `RUN` now resets the directory to 0755 (r5).
 17. **pyocd pins `pylink-square<2`**, so adding it moved pylink from 2.1.0 to 1.7.0. Only SEGGER's jlink runner uses it, and that wasn't tested (the J-Link board ran through OpenOCD).
 18. **The SDK's OpenOCD can't see current J-Link OB probes.** Its bundled libjaylink 0.3.1 predates USB PID 0x1024 and reports "No J-Link device found" for the nRF52840 DK. The image (r6) adds Debian's `openocd`, built against libjaylink 0.4.0.
+19. **test-collector failed an empty emulation shard** (#25). Twister writes no `twister.xml` when `--subset 3/3` selects no tests, and the plugin exits 1 when no file matches. That blocked HIL. Emu steps now set `missing-error: 0`; HIL steps keep the default, because a HIL job without a report is a real failure.
 
 ## Comparison
 
@@ -210,7 +212,7 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
    - Push `zephyr-app-ci` to a registry, and build it in CI when `ci/image/**` changes.
    - Pin the base by digest; it already is.
    - Bump it with each Zephyr release.
-6. **Test Engine:** finish the token setup and confirm uploads. Then use the flaky data to decide when to drop `flaky: true`.
+6. **Test Engine:** uploads work (#26). Put suite tokens in a secrets manager or cluster secrets rather than per-host files, since every HIL host needs the HIL token. Then use the flaky data to decide when to drop `flaky: true`.
 7. **Monitoring:** alert on lost agents, HIL queue depth and lock wait time. Lock waits are invisible in Buildkite's job "wait" field.
 
 ## Open questions
