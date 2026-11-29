@@ -12,7 +12,7 @@ Date: 2026-11-28. Every number here was measured in this POC unless marked other
 | CI image `zephyr-app-ci:v4.5.0-sdk1.0.1-r2` built locally | ran |
 | Emulation (`native_sim/native/64`, `qemu_x86`, 3 shards), 4 board builds, memory annotation | ran, green |
 | HIL in `sim` mode (QEMU `qemu_cortex_m3` on the `hil` queue) | ran, green |
-| HIL in `device` mode on real hardware (Phase 4) | **ran, green** on an ESP32-C6-DevKitC, two ways:<br>• Linux passthrough on a Raspberry Pi 4 (#21, #22)<br>• the Mac through a host-side RFC2217 serial bridge (#18, #19)<br>Docker Desktop USB/IP was tried first: it attached, but couldn't reset the chip into its ROM loader.<br>Also **ran, green** on an NXP FRDM-MCXA153 flashed through its MCU-Link (CMSIS-DAP) with pyocd, on the Pi (#23). Not tested: J-Link-flashed boards (nRF DKs). |
+| HIL in `device` mode on real hardware (Phase 4) | **ran, green** on an ESP32-C6-DevKitC, two ways:<br>• Linux passthrough on a Raspberry Pi 4 (#21, #22)<br>• the Mac through a host-side RFC2217 serial bridge (#18, #19)<br>Docker Desktop USB/IP was tried first: it attached, but couldn't reset the chip into its ROM loader.<br>Also **ran, green** on an NXP FRDM-MCXA153 flashed through its MCU-Link (CMSIS-DAP) with pyocd, on the Pi (#23).<br>Also **ran, green** on an nRF52840 DK flashed through its J-Link OB with Debian's OpenOCD, on the Pi (#24). In #24 all three boards' jobs ran at once: the ESP32-C6 and MCXA153 flashes timed out, and each passed when retried alone. The Pi logged under-voltage throughout. |
 | Scenarios 1–8 on Buildkite | ran (results below) |
 | Scenario 9, Test Engine | suites `zephyr-emu` and `zephyr-hil` created. **Upload not verified**: tokens not yet in `secrets.d` at the time of writing. |
 | GitHub Actions `ci.yml` in a private repo, hosted `ubuntu-24.04` runners | ran: cold, warm, scenarios 1, 2, 6, 7b, 8 |
@@ -32,6 +32,8 @@ Date: 2026-11-28. Every number here was measured in this POC unless marked other
 | Emu shard, warm, job total | 10–13 s | 2m 38s–2m 51s (twister step 3–22 s) |
 | HIL job, warm (sim) | 7–9 s, test 1.3 s | 2m 13s, test step 4 s |
 | HIL job, real FRDM-MCXA153, Pi passthrough (pyocd) | 70.4 s (#23, run alongside the ESP32-C6 job on the same Pi). Flash command to pass 14.7 s; pyocd erased 24,576 bytes and programmed 18,688 bytes at 11.6 kB/s | not run |
+| HIL job, real nRF52840 DK, Pi passthrough (OpenOCD, J-Link OB) | 160.4 s (#24, concurrent with the other two Pi boards). Flash command to pass 7.8 s; OpenOCD wrote 20,744 bytes in 0.85 s | not run |
+| HIL job, one Pi board alone, #24 retries | ESP32-C6 68.8 s, flash command to pass 7.1 s. MCXA153 68.5 s, flash command to pass 6.9 s | not run |
 | HIL job, real ESP32-C6, Pi passthrough | 50.6 s (#21), 57.7 s (#22), 73.8 s (#23, concurrent with the MCXA153 job). Flash command 6.2 s, of which the write is 2.4 s; serial attach to pass 0.8 s | not run: hosted runners can't reach the board, and there's no self-hosted runner |
 | HIL job, real ESP32-C6, Mac RFC2217 bridge | 75.5 s (#18), 75.7 s (#19). Flash command about 41 s, of which the write is 5.0 s; serial attach to pass about 27 s | not run |
 | ccache, nrf52840dk, warm | 123/123 hits | 123/123 hits (only with `CCACHE_IGNOREOPTIONS`) |
@@ -85,7 +87,22 @@ Board: an ESP32-C6-DevKitC-1 on its CP2102N UART port (`10c4:ea60`). It ran on t
   - That avoids pyocd's pack index (about 150 MB) and an unpinned latest download.
 - Host access: one more udev rule gives this probe's USB node to `dialout`, plus a symlink rule for the VCOM. The container already runs with `--device /dev/bus/usb` and the `dialout` group.
 - Evidence (#23): pyocd "Erased 24576 bytes (3 sectors), programmed 18688 bytes (146 pages)… at 11.63 kB/s", then the Zephyr boot banner and `HIL READY`. 1 of 1 passed. The ESP32-C6 job passed at the same time on the same Pi.
-- Not tested: J-Link-flashed boards (nRF DKs, `--dev-id` via the J-Link runner), and LinkServer (NXP's own, proprietary tool).
+- Not tested: LinkServer (NXP's own, proprietary tool).
+
+**J-Link-flashed board: nRF52840 DK on the same Pi (#24).**
+- The DK's J-Link OB (`1366:1024`) flashes over SWD with OpenOCD's `jlink` driver. That uses the free libjaylink, so SEGGER's licensed J-Link software isn't needed on the host or in the image.
+- The SDK's OpenOCD failed with "No J-Link device found". libusb enumerated the probe, but OpenOCD's bundled libjaylink 0.3.1 has no PID 0x1024 in its table. It was added in libjaylink 0.4.0, checked in the upstream source.
+- Debian trixie's `openocd` 0.12.0 links the system libjaylink 0.4.0. It's in the image (r6), and the hardware map selects it with `--openocd=/usr/bin/openocd`.
+- The `openocd` runner exports `--dev-id` only as a Tcl variable for board scripts, and the generic nRF5 setup ignores it. So the hardware map adds `--cmd-pre-init=adapter serial 000683612121`.
+- Host access: the same two udev rules as the MCXA153 (USB node to `dialout`, VCOM symlink).
+- Evidence (#24): "wrote 20744 bytes … in 0.852393s", then the Zephyr boot banner and `HIL READY`. 1 of 1 passed. A manual flash in a container took 1.2 s including verify.
+
+**Three boards on one Pi (#24).**
+- With all three Pi hardware jobs running at once, the esptool and pyocd flashes hung until twister's 60 s flash timeout. The nRF52840 DK passed in the same window.
+- Retried one at a time, both passed (68.8 s and 68.5 s).
+- The kernel logged "Undervoltage detected!" repeatedly, from the moment those jobs started, and `vcgencmd get_throttled` reports 0x50000: under-voltage and throttling occurred. The Pi powers all three boards over USB.
+- Under-voltage is the likely cause; it isn't proven. Load on 4 cores and an SD card is the alternative explanation. Even idle, `docker run … true` takes about 17 s on this Pi.
+- Fix to try first: a proper supply and a powered USB hub. If flashes still time out under load, serialize HIL jobs per host as well as per board.
 
 The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with the `esp32` runner (esptool 5.7.0); the test is the console harness.
 
@@ -138,7 +155,8 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
 14. **Twister holding the board's UART during esptool flashing** corrupts the ROM-loader exchange (#20). For UART-flashed boards, the hardware map uses `flash_before: true` and `reset-console.py` instead of `serial:`.
 15. **Device passthrough needs the `dialout` group** inside the container. The agent's UID alone can't open a `root:dialout 0660` tty. The generator now adds `additional-groups: [dialout]` whenever devices are passed through.
 16. **`ADD --chmod=0644` also set the directory it created to 0644**, which isn't traversable, so the pack was unreadable for non-root jobs. The permissions `RUN` now resets the directory to 0755 (r5).
-17. **pyocd pins `pylink-square<2`**, so adding it moved pylink from 2.1.0 to 1.7.0. Only the jlink runner uses it; not re-tested with J-Link.
+17. **pyocd pins `pylink-square<2`**, so adding it moved pylink from 2.1.0 to 1.7.0. Only SEGGER's jlink runner uses it, and that wasn't tested (the J-Link board ran through OpenOCD).
+18. **The SDK's OpenOCD can't see current J-Link OB probes.** Its bundled libjaylink 0.3.1 predates USB PID 0x1024 and reports "No J-Link device found" for the nRF52840 DK. The image (r6) adds Debian's `openocd`, built against libjaylink 0.4.0.
 
 ## Comparison
 
@@ -170,16 +188,16 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
 
 - Buildkite pricing. Check the current per-user and hosted-agent pricing for your plan.
 - The operating cost of the agent hosts.
-- Real-hardware HIL on GitHub Actions, and J-Link-flashed boards on either platform.
+- Real-hardware HIL on GitHub Actions, and SEGGER's `jlink` runner on either platform.
 
 ## POC-to-team changes
 
 1. **HIL hosts.**
    - Use Linux hosts with passthrough, as on the Raspberry Pi. It's faster than the Mac bridge and simpler. Keep the bridge only for boards that must stay on a Mac.
    - Run the agent under systemd, not `agentctl`, and replace the agent's `docker` group membership with something narrower if the host is shared.
-   - Pre-pull the image from a registry instead of `docker save`.
+   - Pre-pull the image from a registry instead of `docker save`. Copies to the Pi took 174–681 s.
+   - Power each board from a powered hub, not the Pi. Three bus-powered boards caused under-voltage and flash timeouts when jobs overlapped (#24).
    - Still unvalidated:
-     - J-Link-flashed boards (CMSIS-DAP through `/dev/bus/usb` ran)
      - `pre-exit` cleanup
      - power cycling
    - About 45 s of each Pi HIL job is setup and teardown around 7 s of board time, mostly checkout, `west update` and artifact transfer. A slimmer HIL workspace is the next speed-up.
@@ -197,7 +215,7 @@ The Mac's own path: Zephyr target `esp32c6_devkitc/esp32c6/hpcore`. Flashed with
 
 ## Open questions
 
-- Which boards does the team need under HIL? UART-flashed boards are proven on Linux and macOS hosts, and CMSIS-DAP-flashed boards (pyocd) on Linux. J-Link-flashed boards are the remaining gap.
+- Which boards does the team need under HIL? UART-flashed boards are proven on Linux and macOS hosts, CMSIS-DAP-flashed boards (pyocd) and J-Link OB boards (OpenOCD) on Linux. Concurrent jobs on one host, and SEGGER-only flows such as nrfutil and RTT, are the remaining gaps.
 - Would the team accept self-hosted GitHub Actions runners? Comparing those against Buildkite agents is the like-for-like test this POC didn't run.
 - Buildkite plan and cost for the expected number of users and agents.
 - Do fork PRs need to run at all, or only after a maintainer applies a label?

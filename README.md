@@ -28,7 +28,7 @@ Plans: default branch and scheduled builds run everything. Docs-only changes run
 `boards.yml` sets `hil.mode` per board:
 
 - **`device`**: flash and test the real board through a twister hardware map. Two ways to reach the board from the container:
-  - **Device passthrough** (Linux host; ran on a Raspberry Pi 4 for `esp32c6_devkitc` over its UART and for `frdm_mcxa153` through its MCU-Link with pyocd): the probe and a stable `/dev/hil/<board>/serial` from the udev rules. This is the default `devices` list in `boards.yml`. The container also gets the `dialout` group.
+  - **Device passthrough** (Linux host; ran on a Raspberry Pi 4 for `esp32c6_devkitc` over its UART, `frdm_mcxa153` through its MCU-Link with pyocd, and `nrf52840dk` through its J-Link OB with OpenOCD): the probe and a stable `/dev/hil/<board>/serial` from the udev rules. This is the default `devices` list in `boards.yml`. The container also gets the `dialout` group.
   - **RFC2217 serial bridge** (any host, used on the POC Mac for `esp32c6_devkitc`): `agent/hil-serial-bridge` runs esptool's RFC2217 server on the host, bound to 127.0.0.1. The hardware map's `id` is `rfc2217://host.docker.internal:2217?ign_set_control`, which twister passes to the esp32 runner as `--esp-device`. Its `serial_pty` is `.buildkite/scripts/hil/reset-console.py`. The board sets `devices: []`. This works for boards flashed over their UART (Espressif). Boards that need a debug probe (J-Link, CMSIS-DAP) still need passthrough.
   - Docker Desktop's USB/IP support attached the ESP32-C6's CP2102N as `/dev/ttyUSB0` in the VM. Serial data worked, but esptool's DTR/RTS reset into the ROM loader failed every time, while the same probe works natively on macOS. It also needs a privileged helper container, so the POC doesn't use it.
 - **`sim`**: same queue, same bundle handoff, same lock, same `--device-testing` code path, but the "board" is QEMU. The build step records Zephyr's own QEMU command for the image (`sim-run.sh`). A no-op `--flash-command` stages it, and `--device-serial-pty` boots it.
@@ -101,6 +101,11 @@ PLAN_CHANGED_FILES="README.md" python3 .buildkite/generate.py --format=gha
   - A udev rule gives the probe's USB node to `dialout` (`agent/99-hil.rules.example`).
   - The hardware map's `id` is the probe serial.
   - If pyocd has no built-in target, add `runner_params: [--tool-opt=--pack=/opt/cmsis-packs/<pack>]`. The image ships the MCXA153 pack; add others to `ci/image/Dockerfile`.
+- **J-Link-flashed boards** (OpenOCD, e.g. nRF52840 DK; no SEGGER software):
+  - A udev rule gives the J-Link's USB node to `dialout`, as for CMSIS-DAP probes.
+  - The hardware map uses `runner: openocd` with `--openocd=/usr/bin/openocd` (Debian's build in the image) and `--cmd-pre-init=adapter serial <serial>` in `runner_params`. Quote the `id`: J-Link serials have leading zeros.
+  - The SDK's own OpenOCD can't see current J-Link OB probes (USB PID 0x1024, libjaylink 0.3.1), so don't drop the `--openocd` override.
+- **Power**: with three bus-powered boards, the Pi 4 logged under-voltage during HIL jobs, and two flashes timed out when three jobs ran at once (#24). Use the official 5.1 V/3 A supply and a powered USB hub.
 - **UART-flashed boards** (Espressif): in the hardware map, use `serial_pty` with `reset-console.py` and `flash_before: true`, not `serial:` (see `agent/hwmap.example.yml`). Twister holding the tty during flashing breaks esptool.
 
 
@@ -146,4 +151,4 @@ On GitHub Actions a device-mode board runs only if its `agent_board` is listed i
 - Size deltas against the default branch in `annotate.sh` (download the last main build's `build.log` artifacts).
 - Selection by Kconfig or module changes (`west list` plus `git diff` on `west.yml`) instead of path rules.
 - Autoscaled `build` agents (Elastic CI Stack or Buildkite hosted agents), with HIL hosts staying on bare metal.
-- J-Link-flashed boards (nRF DKs) on the Linux HIL host. CMSIS-DAP boards (pyocd) and UART-flashed boards ran; the RFC2217 bridge covers only UART-flashed boards.
+- SEGGER's `jlink` runner (licensed J-Link software). J-Link boards ran through OpenOCD instead; the RFC2217 bridge covers only UART-flashed boards.
