@@ -10,18 +10,18 @@ Dates: 2026-11-28 to 2026-11-29. Every number here was measured in this POC unle
 - **Speed comes from persistent agents, not the platform's scheduler.** A warm full run took 58 s on Buildkite's self-hosted agents and 5m 35s on GitHub's hosted runners. About 2 minutes of every GitHub Actions job is setup (`west update`, SDK and pip restore); compiling takes 10–16 s on both. The hardware isn't comparable (8-CPU Mac against 2-vCPU VMs).
 - **Real-hardware HIL works on Buildkite with unprivileged containers.** Three boards with three different flashing methods passed on a Raspberry Pi 4: UART with esptool, CMSIS-DAP with pyocd, and J-Link with OpenOCD (no SEGGER software). They ran together in one build (#26). Each job holds its board for 51–69 s, of which about 7 s is flashing and testing.
 - **Buildkite's pipeline model fits HIL better.** Jobs are added at runtime, a lost agent's job is retried automatically, a flaky board soft-fails without a red check, and fork PRs stop before any repo code runs.
-- **GitHub Actions needs no infrastructure for the build and emulation tiers** and cost about $0.16 per warm full run in billable minutes. Buildkite's own pricing and the cost of running agent hosts were not measured.
+- **GitHub Actions needs no infrastructure for the build and emulation tiers** and cost about $0.16 per warm full run in billable minutes. Buildkite list prices are in "Pricing" below: this POC fits the Free plan, and a team would pay about $30 per active user per month on Pro. The cost of running agent hosts was not measured.
 - **The reference design needed 19 fixes** to work end to end, all committed (see "Problems found").
 
 - **On the same HIL host, GitHub Actions matched Buildkite.** A self-hosted runner on the Pi ran the nRF52840 DK job in the same container: 64 s and 80 s per job, against 66 s and 73 s on Buildkite. Flashing and testing took about 3 s on both. So the speed gap is hosted against self-hosted runners, not the platform.
 
-**Not settled.** Power cycling, SEGGER's own tools, scheduled builds, fork PRs on GitHub Actions, and Buildkite's price for the team.
+**Not settled.** Power cycling, SEGGER's own tools, scheduled builds, fork PRs on GitHub Actions, and Buildkite's actual price for the team: open-source pricing and how webhook-triggered contributors count as users.
 
 **Recommendation.** Either platform can run this CI, HIL included, once the agents or runners are self-hosted next to the boards. The choice comes down to the pipeline model and cost, not speed.
 - **Buildkite** if HIL is central and grows past a few boards: runtime job generation, automatic retry of lost agents, soft-fail without a red PR check, and a fork gate before any code runs. These were all measured here, and each needs a workaround on GitHub Actions.
 - **GitHub Actions** if the team wants one platform it already pays for: hosted runners for build and emulation, and self-hosted runners only on the HIL hosts. The HIL job here needed about 20 lines of workflow.
 
-Next step: confirm Buildkite pricing for the team's size, then run a two-week pilot on one real team repo with one Linux HIL host on whichever platform wins on cost. Use the CI image from a registry, run agents or runners under systemd, and give the boards a powered USB hub.
+Next step: get a Buildkite quote for the team's size (the open points are under "Pricing"), then run a two-week pilot on one real team repo with one Linux HIL host on whichever platform wins on cost. Use the CI image from a registry, run agents or runners under systemd, and give the boards a powered USB hub.
 
 ## What ran
 
@@ -217,10 +217,44 @@ Three boards, three flashing methods: an ESP32-C6-DevKitC-1 over its CP2102N UAR
   - A warm full run used 27 billable minutes. At the documented $0.006/min for a 2-core Linux runner, that's about $0.16 per run.
   - The Pro plan's $18 monthly credit covers about 110 such runs.
 
+**Pricing**
+
+List prices from [buildkite.com/pricing](https://buildkite.com/pricing/), fetched 2026-11-29. The page is undated. These are list prices, not a quote.
+
+- **The POC fits the Free plan.** It has 1 user, 5 self-hosted agents and a few Test Engine executions per build. Free allows 5 active users, 10 concurrent self-hosted jobs and 250k test executions a month.
+- **A team would be on Pro.** It costs $30 per active user per month and includes 10 self-hosted agents, then $3.50 per agent per month, up to 250 agents. Pro allows up to 50 users. Enterprise is "Contact sales", with a 30-user minimum.
+- An "active user" is anyone who logs in, uses the API or triggers a build in a month.
+- Agent charges follow "sustained monthly usage", not peaks.
+
+| Team (list price, Pro) | Agents | Per month |
+|---|---|---|
+| 10 engineers | ≤10 | $300 |
+| 20 engineers | 20 | $600 + 10 × $3.50 = $635 |
+| 40 engineers | 40 | $1,200 + 30 × $3.50 = $1,305 |
+
+What matters for this design:
+
+- **Every HIL board is an agent,** since each board has its own agent so it can be locked. A 20-board farm plus build agents goes past the 10 included agents, but user seats still dominate the bill.
+- **Test Engine history is short below Enterprise.** Free keeps 24 hours, Pro 7 days and Enterprise 28 days. Pro also gets one flaky-test workflow. Seven days is thin for spotting intermittent HIL failures.
+- **Retention:** builds are kept 30 days on Free, 90 days on Pro and 1 year on Enterprise. Artifacts are kept 30 days on Free and Pro.
+- **Single sign-on and signed pipelines need Pro.** Activity log, private log storage, SCIM and pipeline templates are Enterprise only. If audit logging or keeping logs on your own storage is a requirement, that points to Enterprise.
+- **Hosted agents** weren't used here. Linux is $0.004 per vCPU minute, and Pro includes 4,000 vCPU minutes a month.
+- **Open source:** Buildkite offers "special pricing" with no public terms. It applies to this now-public repo if eligible.
+
+Questions for Buildkite sales:
+
+- Does a contributor whose PR triggers a build through the webhook count as an active user?
+- What are the open-source terms?
+- Is Pro billed monthly or annually? The page doesn't say.
+
+For comparison:
+
+- **GitHub Actions** cost about $0.16 per warm full run on hosted runners (above). No fee was charged for the self-hosted runner in this POC. GitHub's self-hosted runner pricing wasn't checked against its current page.
+- **A fully self-hosted open-source CI** has no license fee. It needs a person to run the server, its database, upgrades, backups and single sign-on, and to provide test analytics. Buildkite's control plane can't be self-hosted; only the MIT-licensed agent and plugins are open source.
+
 **Costs and caveats not measured**
 
-- Buildkite pricing. Check the current per-user and hosted-agent pricing for your plan.
-- The operating cost of the agent hosts.
+- The operating cost of the agent hosts and of a self-hosted CI server.
 - SEGGER's `jlink` runner on either platform. Real-hardware HIL on GitHub Actions ran for one board only.
 
 ## POC-to-team changes
@@ -250,5 +284,5 @@ Three boards, three flashing methods: an ESP32-C6-DevKitC-1 over its CP2102N UAR
 
 - Which boards does the team need under HIL? UART-flashed boards are proven on Linux and macOS hosts, CMSIS-DAP-flashed boards (pyocd) and J-Link OB boards (OpenOCD) on Linux. Concurrent jobs on one host, and SEGGER-only flows such as nrfutil and RTT, are the remaining gaps.
 - Would the team accept self-hosted GitHub Actions runners for HIL? They matched Buildkite's speed here (one board, two runs each). The open part is operations: runner updates, the public-repo fork risk, and sharing boards between systems.
-- Buildkite plan and cost for the expected number of users and agents.
+- Buildkite cost at the team's real size, and the sales questions under "Pricing".
 - Do fork PRs need to run at all, or only after a maintainer applies a label?
