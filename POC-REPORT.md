@@ -93,7 +93,7 @@ Three boards, three flashing methods: an ESP32-C6-DevKitC-1 over its CP2102N UAR
   - A udev rule keyed on the CP2102N serial number gives `/dev/hil/esp32c6/serial`.
   - buildkite-agent 4.13.0 is installed in `$HOME`, checked against the release SHA-256.
   - The CI image is copied from the Mac with `docker save | ssh docker load` (both arm64): 416 s (r3), 228 s (r4), 174 s (r5), 681 s (r6).
-  - Code comes from the private GitHub repo through a read-only deploy key. A Pi-only `url.insteadOf` maps the pipeline's `file://` URL, so the Mac agents are unchanged.
+  - Code comes from the private GitHub repo through a read-only deploy key. A Pi-only `url.insteadOf` maps the pipeline's `file://` URL, so the Mac agents are unchanged. (Since #29 the pipeline builds from the public GitHub URL, and that mapping is gone.)
 - The container gets `--device /dev/bus/usb --device /dev/hil/esp32c6/serial --group-add dialout`. No privileged container and no bridge.
 - First run (#20) failed. Twister held the tty while esptool flashed and swallowed the first byte of the stub's `OHAI` greeting: "Failed to start stub flasher. Unexpected response: b'HAI'". The fix is the same `flash_before: true` plus a reset-on-open console relay (`reset-console.py`) used for the bridge.
 - #21 and #22 then passed. `handler.log` shows the image's compile time from the same build, then `HIL READY`.
@@ -237,7 +237,7 @@ Three boards, three flashing methods: an ESP32-C6-DevKitC-1 over its CP2102N UAR
 2. **Build agents:**
    - Linux hosts or an autoscaling group with the CI image pre-pulled.
    - Keep the named-volume caches, and add a prune job for `zci-ws-*` volumes from old manifests (about 1.8 GB each).
-3. **Repository:** move from `file://` to the real Git host, with webhook-triggered builds. Configure GitHub's "Allow builds from third-party forked repositories" deliberately, and keep the bootstrap fork gate.
+3. **Repository:** done after the POC: since #29 the pipeline and all agents use the GitHub URL (`allowed-repositories` updated on both hosts). Push-triggered builds need the GitHub webhook. Buildkite's "Build pull requests from third-party forked repositories" is off by default; keep it off or rely on the bootstrap fork gate.
 4. **Secrets:** move tokens from files under `$HOME` to a secrets manager, or Buildkite cluster secrets. Revoke the unused POC API token.
 5. **Image:**
    - Push `zephyr-app-ci` to a registry, and build it in CI when `ci/image/**` changes.
