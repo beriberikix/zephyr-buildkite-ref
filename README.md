@@ -86,7 +86,9 @@ In your Buildkite organization:
 
    Every step must name a queue. A step without one goes to the cluster's default queue, which in a new organization is a hosted queue.
 
-5. **Token file.** Put the tokens in `~/.config/zephyr-ci/agent.env`, mode 600:
+5. **Webhook.** So that pushes and pull requests start builds, add the pipeline's webhook URL (Pipeline Settings → GitHub) to the GitHub repo as a webhook. Use content type JSON, with the `push` and `pull_request` events. Leave "Build pull requests from third-party forked repositories" off unless you rely on the fork gate.
+
+6. **Token file.** Put the tokens in `~/.config/zephyr-ci/agent.env`, mode 600:
 
    ```
    BUILDKITE_AGENT_TOKEN=...
