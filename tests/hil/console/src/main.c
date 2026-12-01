@@ -4,6 +4,6 @@
 
 int main(void)
 {
-	printk("HIL READY\n");
+	printk("HIL NOT READY\n");
 	return 0;
 }

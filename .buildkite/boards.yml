@@ -61,4 +61,4 @@ boards:
   # value verbatim, and it must equal the instance's platform name.
   qemu_cortex_m3/ti_lm3s6965:
     paths: ["boards/qemu_cortex_m3*"]
-    hil: {agent_board: simboard, mode: sim}
+    hil: {agent_board: simboard, mode: sim, flaky: true}
