@@ -1,0 +1,2 @@
+/* scenario 6 (GHA lock): second board-scoped change */
+/ { };
