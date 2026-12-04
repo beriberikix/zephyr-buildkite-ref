@@ -4,7 +4,7 @@
 
 ZTEST(smoke, test_arith)
 {
-	zassert_equal(2 + 2, 4, "arithmetic is broken");
+	zassert_equal(2 + 2, 5, "arithmetic is broken");
 }
 
 ZTEST_SUITE(smoke, NULL, NULL, NULL, NULL, NULL);
